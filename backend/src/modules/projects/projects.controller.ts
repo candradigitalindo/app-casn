@@ -9,19 +9,25 @@ import {
   Patch,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
+import type { Response } from 'express';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ok } from '../../common/dto/api-response.dto';
+import { sendXlsx } from '../../common/utils/xlsx.util';
 import { ProjectsService } from './projects.service';
+import { rabSheets } from './rab-export';
 import {
+  CostLineDto,
   CreateProjectDto,
   ProjectLocationDto,
   ProjectStatusDto,
   QueryProjectDto,
   ReviseProjectDto,
   SetAllocationsDto,
+  UpdateCostLineDto,
   UpdateProjectDto,
   UpdateProjectLocationDto,
   UpdateRequirementDto,
@@ -86,6 +92,55 @@ export class ProjectsController {
     this.global(user);
     return ok(await this.service.deleteLocation(id, locationId));
   }
+  @Post(':id/locations/:locationId/costs') async addCost(
+    @Param('id') id: string,
+    @Param('locationId') locationId: string,
+    @Body() dto: CostLineDto,
+    @CurrentUser() user: any,
+  ) {
+    this.global(user);
+    return ok(await this.service.addCost(id, locationId, dto));
+  }
+  @Patch(':id/costs/:costId') async updateCost(
+    @Param('id') id: string,
+    @Param('costId') costId: string,
+    @Body() dto: UpdateCostLineDto,
+    @CurrentUser() user: any,
+  ) {
+    this.global(user);
+    return ok(await this.service.updateCost(id, costId, dto));
+  }
+  @Delete(':id/costs/:costId') async removeCost(
+    @Param('id') id: string,
+    @Param('costId') costId: string,
+    @CurrentUser() user: any,
+  ) {
+    this.global(user);
+    return ok(await this.service.removeCost(id, costId));
+  }
+  @Get(':id/rab') async rab(@Param('id') id: string, @CurrentUser() user: any) {
+    this.global(user);
+    return ok(await this.service.rab(id));
+  }
+  @Get(':id/rab/export') async rabExport(
+    @Param('id') id: string,
+    @CurrentUser() user: any,
+    @Res() res: Response,
+  ) {
+    this.global(user);
+    const [rab, realization] = await Promise.all([
+      this.service.rab(id),
+      this.service.realization(id),
+    ]);
+    sendXlsx(res, `RAB-${rab.project.code}.xlsx`, rabSheets(rab, realization));
+  }
+  @Get(':id/realization') async realization(
+    @Param('id') id: string,
+    @CurrentUser() user: any,
+  ) {
+    this.global(user);
+    return ok(await this.service.realization(id));
+  }
   @Get(':id/requirements/:requirementId/offers') async offers(
     @Param('id') id: string,
     @Param('requirementId') requirementId: string,
@@ -145,7 +200,7 @@ export class ProjectsController {
     @CurrentUser() user: any,
   ) {
     this.global(user);
-    return ok(await this.service.revise(id, dto.reason));
+    return ok(await this.service.revise(id, dto.reason, user.id));
   }
   @Post(':id/status') async status(
     @Param('id') id: string,

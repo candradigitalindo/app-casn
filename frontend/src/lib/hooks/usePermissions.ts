@@ -17,12 +17,17 @@ export function usePermissions() {
 
   const isSuperAdmin = role === UserRole.SUPER_ADMIN;
   const canManageLocations = isSuperAdmin || role === UserRole.LOGISTICS || role === UserRole.COORDINATOR;
-  const canUpdateInstallation = canManageLocations || role === UserRole.TECHNICAL_IT || role === UserRole.TECHNICAL_ELECTRICAL || role === UserRole.TECHNICAL_SARPRAS;
+  const isTechnician = role === UserRole.TECHNICAL_IT || role === UserRole.TECHNICAL_ELECTRICAL || role === UserRole.TECHNICAL_SARPRAS;
+  const canUpdateInstallation = canManageLocations || isTechnician;
 
   // Selaras dengan @Roles di backend — tombol tidak boleh aktif untuk aksi
   // yang pasti ditolak 403 oleh server.
   return {
-    canWrite: !!role && !isReadOnly, // create / update / delete umum
+    // FIELD_MANAGER_ROLES: tahapan, BA, dokumen, tenaga teknis & presensi,
+    // pengiriman, serta penugasan dan penghapusan tiket
+    canManageField: canManageLocations,
+    // OPERATIONAL_ROLES: tenaga teknis ikut mengubah status dan catatan tiket
+    canHandleTickets: canUpdateInstallation,
     canCreateTicket: !!role,        // semua role terautentikasi boleh buat tiket
     canUpdateLocation: canManageLocations,
     canManageLocationItems: canManageLocations,
@@ -37,6 +42,8 @@ export function usePermissions() {
     canManageShipments: isSuperAdmin || role === UserRole.LOGISTICS,
     // Modul Pengadaan (vendor rekanan, proyek lelang): SUPER_ADMIN, LOGISTICS
     canManageProcurement: isSuperAdmin || role === UserRole.LOGISTICS,
+    // Pengeluaran operasional lokasi: tim internal; koordinator hanya lokasinya
+    canManageExpenses: isSuperAdmin || role === UserRole.LOGISTICS || role === UserRole.COORDINATOR,
     isSuperAdmin,
     isSupervisor,
     isReadOnly,

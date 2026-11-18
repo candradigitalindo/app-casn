@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/searchable-select";
 import {
   Users, Plus, Pencil, ChevronDown, ChevronUp,
-  CalendarDays, CheckCircle2, XCircle, User, Phone,
+  CalendarDays, CheckCircle2, XCircle, Phone,
   AlertCircle, Loader2, Download, ClipboardList, MapPin,
   FileUp, Eye, UserPlus, UserMinus,
 } from "lucide-react";
@@ -84,12 +84,11 @@ const ROLE_OPTIONS: SearchableSelectOption[] = Object.values(PersonnelRole).map(
 // Dialog CRUD Tenaga Teknis
 // ─────────────────────────────────────────────────────────────
 function PersonnelDialog({
-  open, onOpenChange, locationId, editing,
+  open, onOpenChange, editing,
   onSave, isPending,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  locationId: string;
   editing: Personnel | null;
   onSave: (d: { name: string; role: PersonnelRole; phone: string; notes: string }) => void;
   isPending: boolean;
@@ -215,7 +214,7 @@ function LocationAttendanceCard({ location }: { location: Location }) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Personnel | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
-  const { canWrite } = usePermissions();
+  const { canManageField: canWrite } = usePermissions();
 
   const { data: personnelRes } = usePersonnel(location.id);
   const { data: attendanceRes } = usePersonnelAttendance(location.id, selectedDate);
@@ -229,8 +228,8 @@ function LocationAttendanceCard({ location }: { location: Location }) {
   const [assignId, setAssignId] = useState("");
   const { data: unassignedRes } = useAllPersonnel({ unassigned: true });
   const unassigned: Personnel[] = unassignedRes?.data ?? [];
-  const upsertAttendance = useUpsertAttendance(location.id, selectedDate);
-  const deleteAttendance = useDeleteAttendance(location.id, selectedDate);
+  const upsertAttendance = useUpsertAttendance();
+  const deleteAttendance = useDeleteAttendance();
   const [proofView, setProofView] = useState<{ att: PersonnelAttendance; name: string } | null>(null);
 
   const personnel: Personnel[] = personnelRes?.data ?? [];
@@ -658,7 +657,6 @@ function LocationAttendanceCard({ location }: { location: Location }) {
         <PersonnelDialog
           open={dialogOpen}
           onOpenChange={(v) => { setDialogOpen(v); if (!v) setEditing(null); }}
-          locationId={location.id}
           editing={editing}
           onSave={handleSave}
           isPending={createPersonnel.isPending || updatePersonnel.isPending}

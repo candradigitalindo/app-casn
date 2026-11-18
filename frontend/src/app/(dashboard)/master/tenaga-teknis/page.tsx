@@ -13,10 +13,13 @@ import {
 } from "@/components/ui/table";
 import { HardHat, Plus, Pencil, Trash2, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   usePersonnelRequirements, useCreatePersonnelRequirement,
   useUpdatePersonnelRequirement, useDeletePersonnelRequirement, usePermissions,
 } from "@/lib/hooks";
+import { handleQueryError } from "@/lib/api-client";
+import { masterDataApi } from "@/lib/api/master-data";
 import type { PersonnelRequirement, PersonnelRequirementPayload } from "@/lib/api/master-data";
 
 const EMPTY_FORM = { capacity: "", koordinator: "1", tenagaIt: "1", elektrikal: "1", sarpras: "1" };
@@ -41,6 +44,30 @@ export default function MasterTenagaTeknisPage() {
   const remove = useDeletePersonnelRequirement();
 
   const rows: PersonnelRequirement[] = data?.data ?? [];
+
+  // Tarif honor harian → baris honor otomatis pada RAB internal proyek
+  const queryClient = useQueryClient();
+  const rates = useQuery({
+    queryKey: ["master-data", "personnel-rates"],
+    queryFn: () => masterDataApi.getPersonnelRates(),
+    enabled: isSuperAdmin,
+  });
+  const [rateDraft, setRateDraft] = useState<Record<string, string>>({});
+  const saveRates = useMutation({
+    mutationFn: () =>
+      masterDataApi.setPersonnelRates(
+        (rates.data?.data ?? []).map((rate) => ({
+          role: rate.role,
+          dailyRate: Number(rateDraft[rate.role] ?? rate.dailyRate),
+        })),
+      ),
+    onSuccess: () => {
+      toast.success("Tarif honor disimpan");
+      setRateDraft({});
+      queryClient.invalidateQueries({ queryKey: ["master-data", "personnel-rates"] });
+    },
+    onError: handleQueryError,
+  });
 
   if (!isSuperAdmin) {
     return (
@@ -177,6 +204,39 @@ export default function MasterTenagaTeknisPage() {
       <p className="text-xs text-muted-foreground">
         {rows.length} tier · Pengawas lapangan berasal dari instansi penyelenggara (bukan kewajiban staffing penyedia)
       </p>
+
+      {/* Tarif honor harian */}
+      <Card>
+        <CardContent className="p-4 space-y-3">
+          <div>
+            <h2 className="font-semibold">Tarif Honor per Hari</h2>
+            <p className="text-xs text-muted-foreground">
+              Dasar baris honor tenaga teknis otomatis di RAB internal proyek. Tarif baru dipakai saat
+              baris dibuat; baris yang sudah ada tetap dapat disesuaikan per proyek.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(rates.data?.data ?? []).map((rate) => (
+              <div key={rate.role} className="space-y-1.5">
+                <Label>{rate.label}</Label>
+                <Input
+                  type="number" min={0} step="any"
+                  value={rateDraft[rate.role] ?? rate.dailyRate}
+                  onChange={(e) => setRateDraft((draft) => ({ ...draft, [rate.role]: e.target.value }))}
+                />
+              </div>
+            ))}
+          </div>
+          <Button
+            size="sm"
+            disabled={saveRates.isPending || !Object.keys(rateDraft).length}
+            onClick={() => saveRates.mutate()}
+          >
+            {saveRates.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+            Simpan Tarif
+          </Button>
+        </CardContent>
+      </Card>
 
       {/* Dialog Tambah/Edit */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

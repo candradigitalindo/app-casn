@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/searchable-select";
 import {
   Users, Plus, Pencil, Trash2, Search, Loader2,
-  GraduationCap, MapPin, Phone, FileText, Upload, ExternalLink, Award,
+  GraduationCap, MapPin, Phone, FileText, Upload, ExternalLink, Award, IdCard,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -50,6 +50,7 @@ const EDUCATION_OPTIONS: SearchableSelectOption[] = Object.values(EducationLevel
 interface FormState {
   name: string; role: PersonnelRole | "";
   phone: string; email: string; nik: string;
+  photoUrl: string; ktpFileUrl: string; ktpFileName: string;
   birthPlace: string; birthDate: string; gender: Gender | "";
   address: string;
   educationLevel: EducationLevel | ""; educationMajor: string; educationInstitution: string;
@@ -58,9 +59,27 @@ interface FormState {
   notes: string;
 }
 
+type UploadKind = "photo" | "ktp" | "diploma";
+const UPLOAD_LABELS: Record<UploadKind, string> = { photo: "Pas foto", ktp: "File KTP", diploma: "File ijazah" };
+
+// Foto kecil di daftar; inisial nama bila pas foto belum diunggah.
+function PersonnelAvatar({ name, photoUrl }: { name: string; photoUrl?: string | null }) {
+  if (photoUrl) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={photoUrl} alt={`Foto ${name}`} className="h-10 w-10 shrink-0 rounded-full border object-cover" />;
+  }
+  const initials = name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
+  return (
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground">
+      {initials}
+    </span>
+  );
+}
+
 const EMPTY_FORM: FormState = {
   name: "", role: "",
   phone: "", email: "", nik: "",
+  photoUrl: "", ktpFileUrl: "", ktpFileName: "",
   birthPlace: "", birthDate: "", gender: "",
   address: "",
   educationLevel: "", educationMajor: "", educationInstitution: "",
@@ -70,7 +89,7 @@ const EMPTY_FORM: FormState = {
 };
 
 export default function PersonnelMasterPage() {
-  const { canWrite } = usePermissions();
+  const { canManageField: canWrite } = usePermissions();
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [locationFilter, setLocationFilter] = useState("");
@@ -78,8 +97,10 @@ export default function PersonnelMasterPage() {
   const [editing, setEditing] = useState<Personnel | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Personnel | null>(null);
   const [form, setForm] = useState<FormState>({ ...EMPTY_FORM });
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState<UploadKind | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const ktpRef = useRef<HTMLInputElement>(null);
 
   const { data, isLoading } = useAllPersonnel({
     ...(search ? { search } : {}),
@@ -122,6 +143,9 @@ export default function PersonnelMasterPage() {
       phone: p.phone ?? "",
       email: p.email ?? "",
       nik: p.nik ?? "",
+      photoUrl: p.photoUrl ?? "",
+      ktpFileUrl: p.ktpFileUrl ?? "",
+      ktpFileName: p.ktpFileName ?? "",
       birthPlace: p.birthPlace ?? "",
       birthDate: p.birthDate ? toDateInputValue(p.birthDate) : "",
       gender: p.gender ?? "",
@@ -138,19 +162,23 @@ export default function PersonnelMasterPage() {
     setDialogOpen(true);
   }
 
-  async function handleDiplomaFile(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleUpload(kind: UploadKind, e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    setUploading(true);
+    setUploading(kind);
     try {
-      const res = await personnelApi.uploadDiploma(file);
-      setForm((f) => ({ ...f, diplomaFileUrl: res.data.url, diplomaFileName: file.name }));
-      toast.success("File ijazah ter-upload");
+      const { data } = await personnelApi.uploadFile(file);
+      setForm((f) =>
+        kind === "photo" ? { ...f, photoUrl: data.url }
+          : kind === "ktp" ? { ...f, ktpFileUrl: data.url, ktpFileName: file.name }
+            : { ...f, diplomaFileUrl: data.url, diplomaFileName: file.name },
+      );
+      toast.success(`${UPLOAD_LABELS[kind]} ter-upload`);
     } catch {
-      toast.error("Upload ijazah gagal");
+      toast.error(`Upload ${UPLOAD_LABELS[kind].toLowerCase()} gagal`);
     } finally {
-      setUploading(false);
+      setUploading(null);
     }
   }
 
@@ -167,6 +195,9 @@ export default function PersonnelMasterPage() {
       phone: form.phone.trim(),
       email: form.email.trim() || null,
       nik: form.nik.trim(),
+      photoUrl: form.photoUrl || null,
+      ktpFileUrl: form.ktpFileUrl || null,
+      ktpFileName: form.ktpFileName || null,
       birthPlace: form.birthPlace.trim(),
       birthDate: form.birthDate || null,
       gender: (form.gender || null) as Gender | null,
@@ -205,7 +236,7 @@ export default function PersonnelMasterPage() {
             <h1 className="text-2xl font-bold tracking-tight">Data Tenaga Teknis</h1>
           </div>
           <p className="text-muted-foreground text-sm mt-1">
-            Master tenaga teknis sesuai Kepsesma 240/2026: data pribadi, ijazah (min. SMA sederajat),
+            Master tenaga teknis sesuai Kepsesma 240/2026: data pribadi beserta pas foto dan KTP, ijazah (min. SMA sederajat),
             honor, penugasan titik lokasi, dan grade jabatan rekomendasi. Presensi harian ada di menu
             Presensi Tenaga Teknis.
           </p>
@@ -275,14 +306,27 @@ export default function PersonnelMasterPage() {
                 {personnel.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell>
-                      <p className="font-medium text-sm">{p.name}</p>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
-                        {p.nik && <span className="text-[11px] text-muted-foreground font-mono">NIK {p.nik}</span>}
-                        {p.phone && (
-                          <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
-                            <Phone className="h-3 w-3" /> {p.phone}
-                          </span>
-                        )}
+                      <div className="flex items-center gap-3">
+                        <PersonnelAvatar name={p.name} photoUrl={p.photoUrl} />
+                        <div className="min-w-0">
+                          <p className="font-medium text-sm">{p.name}</p>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
+                            {p.nik && <span className="text-[11px] text-muted-foreground font-mono">NIK {p.nik}</span>}
+                            {p.ktpFileUrl && (
+                              <a
+                                href={p.ktpFileUrl} target="_blank" rel="noreferrer"
+                                className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-0.5"
+                              >
+                                <IdCard className="h-3 w-3" /> KTP <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            )}
+                            {p.phone && (
+                              <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
+                                <Phone className="h-3 w-3" /> {p.phone}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell>
@@ -397,6 +441,37 @@ export default function PersonnelMasterPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
+                  <Label>File KTP</Label>
+                  <input ref={ktpRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" className="hidden" onChange={(e) => handleUpload("ktp", e)} />
+                  {form.ktpFileUrl ? (
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={form.ktpFileUrl} target="_blank" rel="noreferrer"
+                        className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1 truncate max-w-[200px]"
+                      >
+                        <IdCard className="h-3.5 w-3.5 shrink-0" /> {form.ktpFileName || "Lihat KTP"}
+                      </a>
+                      <Button
+                        type="button" size="icon" variant="ghost" className="h-7 w-7 text-red-600"
+                        aria-label="Hapus file KTP"
+                        onClick={() => setForm((f) => ({ ...f, ktpFileUrl: "", ktpFileName: "" }))}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      type="button" size="sm" variant="outline" className="w-full"
+                      disabled={uploading !== null}
+                      onClick={() => ktpRef.current?.click()}
+                    >
+                      {uploading === "ktp" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Upload className="h-3.5 w-3.5 mr-1.5" />}
+                      Upload KTP (PDF/JPG/PNG)
+                    </Button>
+                  )}
+                  <p className="text-[10px] text-muted-foreground">Hanya terlihat oleh Super Admin, Tim Logistik, dan Koordinator.</p>
+                </div>
+                <div className="space-y-1.5">
                   <Label>Jenis Kelamin</Label>
                   <SearchableSelect
                     options={GENDER_OPTIONS}
@@ -428,6 +503,31 @@ export default function PersonnelMasterPage() {
                 <div className="space-y-1.5">
                   <Label>Email</Label>
                   <Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Pas Foto</Label>
+                  <input ref={photoRef} type="file" accept=".jpg,.jpeg,.png,.webp" className="hidden" onChange={(e) => handleUpload("photo", e)} />
+                  <div className="flex items-center gap-2">
+                    <PersonnelAvatar name={form.name || "?"} photoUrl={form.photoUrl} />
+                    <Button
+                      type="button" size="sm" variant="outline"
+                      disabled={uploading !== null}
+                      onClick={() => photoRef.current?.click()}
+                    >
+                      {uploading === "photo" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Upload className="h-3.5 w-3.5 mr-1.5" />}
+                      {form.photoUrl ? "Ganti foto" : "Upload foto"}
+                    </Button>
+                    {form.photoUrl && (
+                      <Button
+                        type="button" size="icon" variant="ghost" className="h-7 w-7 text-red-600"
+                        aria-label="Hapus pas foto"
+                        onClick={() => setForm((f) => ({ ...f, photoUrl: "" }))}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">JPG, PNG, atau WEBP.</p>
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label>Alamat</Label>
@@ -461,7 +561,7 @@ export default function PersonnelMasterPage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>File Ijazah</Label>
-                  <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={handleDiplomaFile} />
+                  <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={(e) => handleUpload("diploma", e)} />
                   {form.diplomaFileUrl ? (
                     <div className="flex items-center gap-1.5">
                       <a
@@ -480,10 +580,10 @@ export default function PersonnelMasterPage() {
                   ) : (
                     <Button
                       type="button" size="sm" variant="outline" className="w-full"
-                      disabled={uploading}
+                      disabled={uploading !== null}
                       onClick={() => fileRef.current?.click()}
                     >
-                      {uploading ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Upload className="h-3.5 w-3.5 mr-1.5" />}
+                      {uploading === "diploma" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Upload className="h-3.5 w-3.5 mr-1.5" />}
                       Upload (PDF/JPG/PNG)
                     </Button>
                   )}
@@ -543,7 +643,7 @@ export default function PersonnelMasterPage() {
 
           <DialogFooter className="gap-2 items-center px-6 py-3 border-t shrink-0 bg-card">
             <Button variant="outline" size="sm" onClick={() => setDialogOpen(false)}>Batal</Button>
-            <Button size="sm" disabled={!formValid || save.isPending || uploading} onClick={handleSubmit}>
+            <Button size="sm" disabled={!formValid || save.isPending || uploading !== null} onClick={handleSubmit}>
               {save.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               {editing ? "Simpan" : "Tambah"}
             </Button>

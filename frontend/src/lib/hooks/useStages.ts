@@ -9,7 +9,7 @@ import {
   CreateBeritaAcaraDto,
   CreateLocationItemDto,
 } from '@/lib/api/stages';
-import type { BeritaAcara, LocationItem } from '@/types/models';
+import type { LocationItem } from '@/types/models';
 import type { BeritaAcaraType, StagePhotoCategory } from '@/types/enums';
 import { handleQueryError } from '@/lib/api-client';
 import { locationKeys } from './useLocations';

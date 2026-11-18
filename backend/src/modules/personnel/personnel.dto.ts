@@ -22,7 +22,17 @@ abstract class PersonnelProfileDto {
   @ApiPropertyOptional() @IsOptional() @IsString() notes?: string;
 
   // ── Data pribadi ──
+  @ApiPropertyOptional({ description: 'Pas foto (JPG/PNG/WEBP hasil unggahan)' })
+  @IsOptional() @ValidateIf((_, v) => v !== null)
+  @Matches(/^\/uploads\/[^/?#]+\.(jpe?g|png|webp)$/i, { message: 'Pas foto harus berupa gambar JPG, PNG, atau WEBP hasil unggahan' })
+  photoUrl?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsString() nik?: string;
+  @ApiPropertyOptional({ description: 'Scan KTP (gambar atau PDF hasil unggahan)' })
+  @IsOptional() @ValidateIf((_, v) => v !== null)
+  @Matches(/^\/uploads\/[^/?#]+\.(jpe?g|png|webp|pdf)$/i, { message: 'File KTP harus berupa gambar atau PDF hasil unggahan' })
+  ktpFileUrl?: string | null;
+  @ApiPropertyOptional() @IsOptional() @ValidateIf((_, v) => v !== null) @IsString()
+  ktpFileName?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsString() birthPlace?: string;
   @ApiPropertyOptional()
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsDateString()

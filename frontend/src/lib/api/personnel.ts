@@ -5,7 +5,10 @@ import type { EducationLevel, Gender, PersonnelRole } from '@/types/enums';
 export interface PersonnelProfilePayload {
   phone?: string;
   notes?: string;
+  photoUrl?: string | null;
   nik?: string;
+  ktpFileUrl?: string | null;
+  ktpFileName?: string | null;
   birthPlace?: string;
   birthDate?: string | null;
   gender?: Gender | null;
@@ -70,7 +73,8 @@ export const personnelApi = {
   update: (id: string, data: UpdatePersonnelDto): Promise<ApiResponse<Personnel>> =>
     apiClient.patch(`/api/v1/personnel/${id}`, data),
 
-  uploadDiploma: (file: File): Promise<ApiResponse<{ url: string }>> =>
+  // Ijazah, pas foto, dan KTP: unggahan privat yang dibuka lewat tautan bertanda tangan.
+  uploadFile: (file: File): Promise<ApiResponse<{ url: string }>> =>
     apiClient.uploadFile('/api/v1/uploads', file),
 
   delete: (id: string): Promise<ApiResponse<void>> =>

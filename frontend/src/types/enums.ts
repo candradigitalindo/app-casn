@@ -9,7 +9,6 @@ export enum UserRole {
   TECHNICAL_IT = 'TECHNICAL_IT',
   TECHNICAL_ELECTRICAL = 'TECHNICAL_ELECTRICAL',
   TECHNICAL_SARPRAS = 'TECHNICAL_SARPRAS',
-  REGISTRAR = 'REGISTRAR',
   SUPERVISOR = 'SUPERVISOR',
   PIMPINAN = 'PIMPINAN',
   PPK = 'PPK',
@@ -149,7 +148,6 @@ export const UserRoleLabels: Record<UserRole, string> = {
   [UserRole.TECHNICAL_IT]: 'Tenaga Teknis IT',
   [UserRole.TECHNICAL_ELECTRICAL]: 'Tenaga Teknis Elektrikal',
   [UserRole.TECHNICAL_SARPRAS]: 'Tenaga Teknis Sarpras',
-  [UserRole.REGISTRAR]: 'Petugas Registrasi',
   [UserRole.SUPERVISOR]: 'Pengawas Lapangan',
   [UserRole.PIMPINAN]: 'Pimpinan Instansi',
   [UserRole.PPK]: 'PPK',
@@ -392,4 +390,29 @@ export const DocumentCategoryColors: Record<DocumentCategory, string> = {
   [DocumentCategory.LAPORAN]: 'bg-amber-100 text-amber-700 border-amber-200',
   [DocumentCategory.FOTO_DOKUMENTASI]: 'bg-pink-100 text-pink-700 border-pink-200',
   [DocumentCategory.LAINNYA]: 'bg-gray-100 text-gray-600 border-gray-200',
+};
+
+// Kelompok biaya RAB internal dan realisasi pengeluaran lokasi
+export enum CostCategory {
+  SEWA_SARPRAS = 'SEWA_SARPRAS',
+  TENAGA_TEKNIS = 'TENAGA_TEKNIS',
+  TRANSPORTASI = 'TRANSPORTASI',
+  AKOMODASI = 'AKOMODASI',
+  KONSUMSI = 'KONSUMSI',
+  KOMUNIKASI = 'KOMUNIKASI',
+  PERLENGKAPAN = 'PERLENGKAPAN',
+  OVERHEAD = 'OVERHEAD',
+  LAINNYA = 'LAINNYA',
+}
+
+export const CostCategoryLabels: Record<CostCategory, string> = {
+  [CostCategory.SEWA_SARPRAS]: 'Sewa sarpras',
+  [CostCategory.TENAGA_TEKNIS]: 'Honor tenaga teknis',
+  [CostCategory.TRANSPORTASI]: 'Transportasi & mobilisasi',
+  [CostCategory.AKOMODASI]: 'Akomodasi',
+  [CostCategory.KONSUMSI]: 'Konsumsi',
+  [CostCategory.KOMUNIKASI]: 'Komunikasi & internet',
+  [CostCategory.PERLENGKAPAN]: 'Perlengkapan & ATK',
+  [CostCategory.OVERHEAD]: 'Overhead',
+  [CostCategory.LAINNYA]: 'Lain-lain',
 };

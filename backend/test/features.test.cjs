@@ -92,3 +92,46 @@ test('IP pengguna hanya mempercayai header Cloudflare dari rentang proxy resmi',
     '104.16.1.2',
   );
 });
+
+test('harga RAB per event dan anggaran lokasi menggabungkan alokasi serta biaya non-barang', () => {
+  const { perEventPrice, locationBudget } = require('../src/modules/projects/project-cost');
+  assert.equal(perEventPrice('300000', 'PER_HARI', 5).toFixed(2), '1500000.00');
+  assert.equal(perEventPrice('750000', 'PER_EVENT', 5).toFixed(2), '750000.00');
+  const budget = locationBudget({
+    days: 5,
+    requirements: [{ allocations: [{ qty: 2, unitPrice: '1000', priceUnit: 'PER_HARI' }] }],
+    costLines: [
+      { category: 'TENAGA_TEKNIS', qty: 2, unitPrice: '200', priceUnit: 'PER_HARI' },
+      { category: 'TRANSPORTASI', qty: 1, unitPrice: '500', priceUnit: 'PER_EVENT' },
+      { category: 'SEWA_SARPRAS', qty: 1, unitPrice: '50', priceUnit: 'PER_EVENT' },
+    ],
+  });
+  assert.equal(budget.SEWA_SARPRAS.toFixed(2), '10050.00');
+  assert.equal(budget.TENAGA_TEKNIS.toFixed(2), '2000.00');
+  assert.equal(budget.TRANSPORTASI.toFixed(2), '500.00');
+  assert.equal(budget.OVERHEAD.toFixed(2), '0.00');
+});
+
+test('ekspor xlsx menghasilkan zip valid, sheet unik, rupiah, dan teks yang di-escape', () => {
+  const zlib = require('zlib');
+  const { buildXlsx } = require('../src/common/utils/xlsx.util');
+  const buffer = buildXlsx([
+    { name: 'RAB [uji]', rows: [[{ value: 'A & <B>', bold: true }, { value: '1500.5', money: true }]] },
+    { name: 'RAB [uji]', rows: [[1, null, 'x']] },
+  ]);
+  const files = {};
+  for (let offset = 0; buffer.readUInt32LE(offset) === 0x04034b50; ) {
+    const size = buffer.readUInt32LE(offset + 18);
+    const nameLength = buffer.readUInt16LE(offset + 26);
+    const start = offset + 30 + nameLength;
+    const name = buffer.subarray(offset + 30, start).toString();
+    files[name] = zlib.inflateRawSync(buffer.subarray(start, start + size)).toString();
+    assert.equal(Buffer.byteLength(files[name]), buffer.readUInt32LE(offset + 22));
+    offset = start + size;
+  }
+  assert.match(files['xl/workbook.xml'], /name="RAB  uji".*name="RAB  uji \(2\)"/);
+  assert.match(files['xl/worksheets/sheet1.xml'], /<c r="A1" s="1" t="inlineStr"><is><t xml:space="preserve">A &amp; &lt;B&gt;<\/t>/);
+  assert.match(files['xl/worksheets/sheet1.xml'], /<c r="B1" s="2"><v>1500.5<\/v><\/c>/);
+  assert.match(files['xl/worksheets/sheet2.xml'], /<c r="A1"><v>1<\/v><\/c><c r="C1" t="inlineStr">/);
+  assert.ok(files['[Content_Types].xml'].includes('/xl/worksheets/sheet2.xml'));
+});

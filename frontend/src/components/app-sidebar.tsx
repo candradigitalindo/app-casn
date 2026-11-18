@@ -22,6 +22,7 @@ import {
   CalendarCheck,
   Database,
   Handshake,
+  Wallet,
   ChevronDown,
   type LucideIcon,
 } from "lucide-react";
@@ -49,14 +50,16 @@ export interface NavItem {
 
 export const ALL_NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: null },
-  { href: "/locations", label: "Titik Lokasi", icon: MapPin, roles: [UserRole.SUPER_ADMIN, UserRole.COORDINATOR, ...OVERSIGHT_ROLES] },
+  { href: "/locations", label: "Titik Lokasi", icon: MapPin, roles: [UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR, ...OVERSIGHT_ROLES] },
   { href: "/logistics", label: "Logistik", icon: Truck, roles: [UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR, ...OVERSIGHT_ROLES] },
   { href: "/installations", label: "Instalasi", icon: Wrench, roles: [UserRole.SUPER_ADMIN, UserRole.COORDINATOR, UserRole.TECHNICAL_IT, UserRole.TECHNICAL_ELECTRICAL, UserRole.TECHNICAL_SARPRAS, ...OVERSIGHT_ROLES] },
   { href: "/incidents", label: "Insiden", icon: AlertTriangle, roles: null },
-  { href: "/personnel", label: "Tenaga Teknis", icon: HardHat, roles: [UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR, UserRole.REGISTRAR, ...OVERSIGHT_ROLES] },
-  { href: "/attendance", label: "Presensi", icon: CalendarCheck, roles: [UserRole.SUPER_ADMIN, UserRole.COORDINATOR, UserRole.REGISTRAR, ...OVERSIGHT_ROLES] },
+  { href: "/personnel", label: "Tenaga Teknis", icon: HardHat, roles: [UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR, ...OVERSIGHT_ROLES] },
+  { href: "/attendance", label: "Presensi", icon: CalendarCheck, roles: [UserRole.SUPER_ADMIN, UserRole.COORDINATOR, ...OVERSIGHT_ROLES] },
   { href: "/documents", label: "Dokumen", icon: FolderOpen, roles: [UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR, ...OVERSIGHT_ROLES] },
-  { href: "/reports", label: "Laporan", icon: FileText, roles: [UserRole.SUPER_ADMIN, ...OVERSIGHT_ROLES] },
+  // Data keuangan internal: tidak untuk peran pengawasan instansi
+  { href: "/expenses", label: "Pengeluaran", icon: Wallet, roles: [UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR] },
+  { href: "/reports", label: "Laporan", icon: FileText, roles: [UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR, ...OVERSIGHT_ROLES] },
   {
     label: "Pengadaan",
     icon: Handshake,

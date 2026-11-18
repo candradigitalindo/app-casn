@@ -17,7 +17,6 @@ enum UserRole {
   TECHNICAL_IT
   TECHNICAL_ELECTRICAL
   TECHNICAL_SARPRAS
-  REGISTRAR
   SUPERVISOR
   PIMPINAN
   PPK
@@ -193,6 +192,8 @@ model User {
   uploadedFiles UploadedFile[]
   notifications Notification[]
   projects Project[]
+  revisedProposals ProjectProposal[] @relation("ProposalRevisions")
+  expenses LocationExpense[]
 
   // Relations
   auditLogs             AuditLog[]
@@ -249,6 +250,7 @@ model Location {
   locationItems        LocationItem[]
   personnel            Personnel[]
   documents            LocationDocument[]
+  expenses             LocationExpense[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -539,7 +541,11 @@ model Personnel {
   notes      String?
 
   // ── Data pribadi ──
+  photoUrl   String? // pas foto
   nik        String?
+  // Scan KTP: data pribadi sensitif, hanya dibuka pengelola lapangan.
+  ktpFileUrl  String?
+  ktpFileName String?
   birthPlace String?
   birthDate  DateTime?
   gender     Gender?
@@ -734,6 +740,7 @@ model Vendor {
   items     VendorItem[]
   projectAllocations ProjectAllocation[]
   locationAllocations LocationSupplyAllocation[]
+  expenses LocationExpense[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -927,6 +934,7 @@ model ProjectLocation {
   locationId String? @unique
   location Location? @relation(fields: [locationId], references: [id], onDelete: SetNull)
   requirements ProjectRequirement[]
+  costLines ProjectCostLine[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([projectId])
@@ -974,6 +982,10 @@ model ProjectProposal {
   costTotal Decimal @db.Decimal(18,2)
   sellTotal Decimal @db.Decimal(18,2)
   createdAt DateTime @default(now())
+  revisionReason String?
+  revisedAt DateTime?
+  revisedById String?
+  revisedBy User? @relation("ProposalRevisions", fields: [revisedById], references: [id], onDelete: SetNull)
   @@unique([projectId, version])
 }
 
@@ -989,4 +1001,69 @@ model LocationSupplyAllocation {
   unitPrice Decimal @db.Decimal(14,2)
   priceUnit PriceUnit
   @@index([locationItemId])
+}
+
+// Kelompok biaya RAB internal; dipakai juga untuk realisasi pengeluaran lokasi
+// agar anggaran dan realisasi dapat dibandingkan per kategori.
+enum CostCategory {
+  SEWA_SARPRAS
+  TENAGA_TEKNIS
+  TRANSPORTASI
+  AKOMODASI
+  KONSUMSI
+  KOMUNIKASI
+  PERLENGKAPAN
+  OVERHEAD
+  LAINNYA
+}
+
+// Tarif honor tenaga teknis per hari — dasar baris tenaga teknis otomatis di RAB.
+model PersonnelRate {
+  id        String        @id @default(uuid())
+  role      PersonnelRole @unique
+  dailyRate Decimal       @db.Decimal(14, 2)
+  updatedAt DateTime      @updatedAt
+}
+
+// Biaya non-barang RAB internal per lokasi rencana. Baris dengan personnelRole
+// dibuat otomatis dan jumlahnya mengikuti master tenaga teknis per tier kapasitas.
+model ProjectCostLine {
+  id                String          @id @default(uuid())
+  projectLocationId String
+  projectLocation   ProjectLocation @relation(fields: [projectLocationId], references: [id], onDelete: Cascade)
+  category          CostCategory
+  personnelRole     PersonnelRole?
+  description       String
+  qty               Int
+  unit              String
+  unitPrice         Decimal         @db.Decimal(14, 2)
+  priceUnit         PriceUnit       @default(PER_EVENT)
+  notes             String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@unique([projectLocationId, personnelRole])
+}
+
+// Realisasi pengeluaran operasional per titik lokasi. Catatan keuangan tidak ikut
+// terhapus bersama lokasi (Restrict).
+model LocationExpense {
+  id          String       @id @default(uuid())
+  locationId  String
+  location    Location     @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  category    CostCategory
+  description String
+  amount      Decimal      @db.Decimal(14, 2)
+  expenseDate DateTime     @db.Date
+  vendorId    String?
+  vendor      Vendor?      @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  receiptUrl  String?
+  notes       String?
+  createdById String
+  createdBy   User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([locationId, expenseDate])
+  @@index([category])
 }

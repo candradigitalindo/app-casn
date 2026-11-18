@@ -16,7 +16,9 @@ import {
   UpdateMasterItemDto,
   CreatePersonnelRequirementDto,
   UpdatePersonnelRequirementDto,
+  SetPersonnelRatesDto,
 } from './master-data.dto';
+import { PERSONNEL_FIELDS } from '../projects/project-cost';
 
 @Injectable()
 export class MasterDataService implements OnModuleInit {
@@ -250,6 +252,33 @@ export class MasterDataService implements OnModuleInit {
     const existing = await this.prisma.masterPersonnelRequirement.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Kebutuhan tenaga teknis tidak ditemukan');
     await this.prisma.masterPersonnelRequirement.delete({ where: { id } });
+  }
+
+  // Tarif yang belum diisi dianggap 0 agar RAB tetap dapat dihitung.
+  async findPersonnelRates() {
+    const rates = await this.prisma.personnelRate.findMany();
+    return PERSONNEL_FIELDS.map(([role, , label]) => {
+      const rate = rates.find((item) => item.role === role);
+      return {
+        role,
+        label,
+        dailyRate: rate?.dailyRate.toFixed(2) ?? '0.00',
+        updatedAt: rate?.updatedAt ?? null,
+      };
+    });
+  }
+
+  async setPersonnelRates(dto: SetPersonnelRatesDto) {
+    await this.prisma.$transaction(
+      dto.rates.map(({ role, dailyRate }) =>
+        this.prisma.personnelRate.upsert({
+          where: { role },
+          create: { role, dailyRate },
+          update: { dailyRate },
+        }),
+      ),
+    );
+    return this.findPersonnelRates();
   }
 
   private async assertRequirementCapacityUnique(capacity: number, excludeId?: string) {

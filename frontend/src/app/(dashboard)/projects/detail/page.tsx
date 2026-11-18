@@ -9,6 +9,7 @@ import {
   projectApi,
   projectLabels,
   money,
+  CostLine,
   PlanLocation,
   Requirement,
   Offer,
@@ -17,8 +18,9 @@ import {
 import { usePermissions } from '@/lib/hooks/usePermissions';
 import { useAuthStore } from '@/lib/stores/auth';
 import { useProvinces, useRegencies } from '@/lib/hooks/useMasterData';
+import { CostCategory, CostCategoryLabels } from '@/types/enums';
 import { FeaturePage, QueryStatus } from '@/components/feature-page';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   Dialog,
@@ -211,6 +213,177 @@ function AllocationEditor({
             }
           >
             Simpan alokasi
+          </Button>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CostLineEditor({
+  project,
+  location,
+  line,
+  close,
+}: {
+  project: Project;
+  location: PlanLocation;
+  line?: CostLine;
+  close: () => void;
+}) {
+  const client = useQueryClient();
+  // Baris honor otomatis: jumlah orang dan kategori mengikuti master tenaga teknis.
+  const auto = !!line?.personnelRole;
+  const [form, setForm] = useState({
+    category: line?.category ?? CostCategory.TRANSPORTASI,
+    description: line?.description ?? '',
+    qty: String(line?.qty ?? 1),
+    unit: line?.unit ?? 'paket',
+    unitPrice: line ? String(line.unitPrice) : '',
+    priceUnit: line?.priceUnit ?? 'PER_EVENT',
+    notes: line?.notes ?? '',
+  });
+  const change = (patch: Partial<typeof form>) =>
+    setForm((prev) => ({ ...prev, ...patch }));
+  const save = useMutation({
+    mutationFn: () => {
+      const data = {
+        ...(auto ? {} : { category: form.category, qty: Number(form.qty) }),
+        description: form.description,
+        unit: form.unit,
+        unitPrice: Number(form.unitPrice),
+        priceUnit: form.priceUnit,
+        notes: form.notes || undefined,
+      };
+      return line
+        ? apiClient.patch(`/api/v1/projects/${project.id}/costs/${line.id}`, data)
+        : apiClient.post(
+            `/api/v1/projects/${project.id}/locations/${location.id}/costs`,
+            data,
+          );
+    },
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ['projects'] });
+      close();
+      toast.success('Biaya tersimpan');
+    },
+    onError: handleQueryError,
+  });
+  const perEvent =
+    Number(form.unitPrice || 0) *
+    (form.priceUnit === 'PER_HARI' ? location.days : 1);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>
+            {line ? 'Ubah' : 'Tambah'} biaya · {location.name}
+          </DialogTitle>
+        </DialogHeader>
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <label className="block text-sm">
+            Kategori
+            <select
+              className="border rounded-md w-full h-9"
+              value={form.category}
+              disabled={auto}
+              onChange={(e) =>
+                change({ category: e.target.value as CostCategory })
+              }
+            >
+              {Object.values(CostCategory).map((category) => (
+                <option key={category} value={category}>
+                  {CostCategoryLabels[category]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-sm">
+            Uraian
+            <Input
+              value={form.description}
+              minLength={2}
+              maxLength={200}
+              required
+              onChange={(e) => change({ description: e.target.value })}
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm">
+              Volume
+              <Input
+                type="number"
+                min={0}
+                max={100000}
+                value={form.qty}
+                disabled={auto}
+                required
+                onChange={(e) => change({ qty: e.target.value })}
+              />
+            </label>
+            <label className="text-sm">
+              Satuan
+              <Input
+                value={form.unit}
+                maxLength={30}
+                required
+                onChange={(e) => change({ unit: e.target.value })}
+              />
+            </label>
+            <label className="text-sm">
+              Harga satuan
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                value={form.unitPrice}
+                required
+                onChange={(e) => change({ unitPrice: e.target.value })}
+              />
+            </label>
+            <label className="text-sm">
+              Basis harga
+              <select
+                className="border rounded-md w-full h-9"
+                value={form.priceUnit}
+                onChange={(e) => change({ priceUnit: e.target.value })}
+              >
+                <option value="PER_HARI">Per hari</option>
+                <option value="PER_EVENT">Per event</option>
+              </select>
+            </label>
+          </div>
+          {auto && (
+            <p className="text-xs text-muted-foreground">
+              Jumlah orang mengikuti master tenaga teknis untuk kapasitas{' '}
+              {location.capacity} peserta.
+            </p>
+          )}
+          <label className="block text-sm">
+            Catatan
+            <Input
+              value={form.notes}
+              maxLength={500}
+              onChange={(e) => change({ notes: e.target.value })}
+            />
+          </label>
+          <p className="text-sm">
+            Harga per event {money(perEvent)} · Jumlah{' '}
+            {money(perEvent * Number(form.qty || 0))}
+          </p>
+          <Button type="submit" disabled={save.isPending}>
+            Simpan biaya
           </Button>
         </form>
       </DialogContent>
@@ -421,6 +594,10 @@ function ProjectDetail() {
     PlanLocation | 'new' | null
   >(null);
   const [requirement, setRequirement] = useState<Requirement | null>(null);
+  const [costEditor, setCostEditor] = useState<{
+    location: PlanLocation;
+    line?: CostLine;
+  } | null>(null);
   const action = useMutation({
     mutationFn: ({ path, data }: { path: string; data?: object }) =>
       projectApi.action(id, path, data),
@@ -445,6 +622,12 @@ function ProjectDetail() {
     onSuccess: () => client.invalidateQueries({ queryKey: ['projects'] }),
     onError: handleQueryError,
   });
+  const removeCost = useMutation({
+    mutationFn: (costId: string) =>
+      apiClient.delete(`/api/v1/projects/${id}/costs/${costId}`),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['projects'] }),
+    onError: handleQueryError,
+  });
   if (!canManageProcurement || scoped)
     return (
       <FeaturePage title="Proyek">
@@ -454,7 +637,11 @@ function ProjectDetail() {
   const project = query.data?.data;
   const editable =
     project && ['DRAFT', 'PENYUSUNAN_PENAWARAN'].includes(project.status);
-  const busy = action.isPending || update.isPending || remove.isPending;
+  const busy =
+    action.isPending ||
+    update.isPending ||
+    remove.isPending ||
+    removeCost.isPending;
   return (
     <FeaturePage
       title={project?.name ?? 'Detail proyek'}
@@ -475,24 +662,41 @@ function ProjectDetail() {
       {!id && <p>ID proyek belum dipilih.</p>}
       {project && (
         <>
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 lg:grid-cols-6">
             {[
-              ['Biaya pengadaan', project.summary.costTotal],
+              ['Biaya sarpras', project.summary.costTotal],
+              ['Tenaga teknis & operasional', project.summary.extraTotal],
+              ['Total RAB', project.summary.rabTotal],
               ['Penawaran', project.summary.sellTotal],
-              ['Laba kotor', project.summary.profit],
+              ['Estimasi laba', project.summary.netProfit],
               ['HPS', project.hpsAmount ?? null],
             ].map(([label, value]) => (
               <div className="border bg-white rounded-xl p-4" key={label}>
                 <p className="text-xs text-muted-foreground">{label}</p>
-                <p className="font-semibold mt-2">
+                <p
+                  className={`font-semibold mt-2 ${label === 'Estimasi laba' && Number(value) < 0 ? 'text-red-700' : ''}`}
+                >
                   {value === null ? 'Belum diisi' : money(value)}
                 </p>
               </div>
             ))}
           </div>
+          {Number(project.summary.netProfit) < 0 && (
+            <p className="text-red-700">
+              Total RAB melebihi nilai penawaran. Periksa markup atau biaya
+              tenaga teknis dan operasional.
+            </p>
+          )}
           {!!project.summary.missingLines && (
             <p className="text-amber-700">
               {project.summary.missingLines} item belum teralokasi penuh.
+            </p>
+          )}
+          {!!project.summary.inactiveLines && (
+            <p className="text-amber-700">
+              Barang {project.summary.inactiveItems.join(', ')} sudah
+              dinonaktifkan di master barang. Simpan ulang lokasi rencana untuk
+              memperbarui kebutuhan.
             </p>
           )}
           {project.summary.overHps && (
@@ -501,6 +705,12 @@ function ProjectDetail() {
             </p>
           )}
           <div className="flex flex-wrap gap-2">
+            <Link
+              className={buttonVariants({ variant: 'outline' })}
+              href={`/projects/rab?id=${project.id}`}
+            >
+              RAB internal & realisasi
+            </Link>
             {editable && (
               <>
                 <Button
@@ -521,6 +731,7 @@ function ProjectDetail() {
                     busy ||
                     !project.locations.length ||
                     !!project.summary.missingLines ||
+                    !!project.summary.inactiveLines ||
                     project.summary.overHps
                   }
                   onClick={() => {
@@ -701,7 +912,8 @@ function ProjectDetail() {
                     <h2 className="font-semibold">{loc.name}</h2>
                     <p className="text-xs text-muted-foreground">
                       {loc.city}, {loc.province.name} · {loc.capacity} peserta ·{' '}
-                      {loc.days} hari · {money(loc.sellTotal)}
+                      {loc.days} hari · Penawaran {money(loc.sellTotal)} · RAB{' '}
+                      {money(loc.rabTotal)} · Laba {money(loc.netProfit)}
                     </p>
                   </div>
                   <div className="flex gap-2">
@@ -759,7 +971,14 @@ function ProjectDetail() {
                     <tbody>
                       {loc.requirements.map((req) => (
                         <tr className="border-t" key={req.id}>
-                          <td className="p-3 min-w-40">{req.name}</td>
+                          <td className="p-3 min-w-40">
+                            {req.name}
+                            {!req.masterItem.isActive && (
+                              <span className="block text-xs text-amber-700">
+                                Master nonaktif
+                              </span>
+                            )}
+                          </td>
                           <td
                             className={`p-3 ${req.missingQty ? 'text-amber-700' : 'text-green-700'}`}
                           >
@@ -783,7 +1002,7 @@ function ProjectDetail() {
                             {money(req.sellTotal)}
                           </td>
                           <td className="p-3">
-                            {editable && (
+                            {editable && req.masterItem.isActive && (
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -797,6 +1016,119 @@ function ProjectDetail() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+                <div className="border-t">
+                  <div className="p-4 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-medium text-sm">
+                      Biaya tenaga teknis & operasional ·{' '}
+                      {money(loc.extraTotal)}
+                    </h3>
+                    {editable && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setCostEditor({ location: loc })}
+                      >
+                        Tambah biaya
+                      </Button>
+                    )}
+                  </div>
+                  {loc.costLines.length === 0 ? (
+                    <p className="px-4 pb-4 text-sm text-muted-foreground">
+                      Belum ada biaya. Honor tenaga teknis terisi otomatis
+                      setelah master dan tarifnya diisi, lalu lokasi disimpan
+                      ulang.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead className="bg-muted/50 text-left">
+                          <tr>
+                            {[
+                              'Kategori',
+                              'Uraian',
+                              'Volume',
+                              'Harga satuan',
+                              'Harga/event',
+                              'Jumlah',
+                              '',
+                            ].map((label, index) => (
+                              <th className="p-3 whitespace-nowrap" key={index}>
+                                {label}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {loc.costLines.map((line) => (
+                            <tr className="border-t" key={line.id}>
+                              <td className="p-3 whitespace-nowrap">
+                                {CostCategoryLabels[line.category]}
+                                {line.personnelRole && (
+                                  <span className="block text-xs text-muted-foreground">
+                                    Otomatis dari master
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3 min-w-40">
+                                {line.description}
+                                {line.notes && (
+                                  <span className="block text-xs text-muted-foreground">
+                                    {line.notes}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                {line.qty} {line.unit}
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                {money(line.unitPrice)}
+                                {line.priceUnit === 'PER_HARI' ? '/hari' : '/event'}
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                {money(line.perEventPrice)}
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                {money(line.subtotal)}
+                              </td>
+                              <td className="p-3">
+                                {editable && (
+                                  <div className="flex gap-2">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() =>
+                                        setCostEditor({ location: loc, line })
+                                      }
+                                    >
+                                      Ubah
+                                    </Button>
+                                    {!line.personnelRole && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          if (
+                                            confirm(
+                                              `Hapus biaya ${line.description}?`,
+                                            )
+                                          )
+                                            removeCost.mutate(line.id);
+                                        }}
+                                      >
+                                        Hapus
+                                      </Button>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </section>
             ))}
@@ -824,6 +1156,15 @@ function ProjectDetail() {
                 >
                   Lihat / cetak
                 </Link>
+                {p.revisionReason && (
+                  <p className="w-full text-xs text-muted-foreground">
+                    Direvisi
+                    {p.revisedAt &&
+                      ` ${new Date(p.revisedAt).toLocaleDateString('id-ID')}`}
+                    {p.revisedBy && ` oleh ${p.revisedBy.name}`}:{' '}
+                    {p.revisionReason}
+                  </p>
+                )}
               </div>
             ))}
           </section>
@@ -839,6 +1180,14 @@ function ProjectDetail() {
               project={project}
               requirement={requirement}
               close={() => setRequirement(null)}
+            />
+          )}
+          {costEditor && (
+            <CostLineEditor
+              project={project}
+              location={costEditor.location}
+              line={costEditor.line}
+              close={() => setCostEditor(null)}
             />
           )}
         </>

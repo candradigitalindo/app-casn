@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -7,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-casn_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-casn_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Isi POSTGRES_PASSWORD di .env}
       POSTGRES_DB: ${POSTGRES_DB:-casn_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -41,12 +39,12 @@ services:
     container_name: casn_backend
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-casn_user}:${POSTGRES_PASSWORD:-casn_password}@postgres:5432/${POSTGRES_DB:-casn_db}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-casn_user}:${POSTGRES_PASSWORD:?Isi POSTGRES_PASSWORD di .env}@postgres:5432/${POSTGRES_DB:-casn_db}?schema=public
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      JWT_SECRET: ${JWT_SECRET:-secret_panjang_dan_acak_casn_123}
+      JWT_SECRET: ${JWT_SECRET:?Isi JWT_SECRET di .env}
       JWT_EXPIRES_IN: 1h
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-refresh_secret_panjang_acak_casn_123}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Isi JWT_REFRESH_SECRET di .env}
       JWT_REFRESH_EXPIRES_IN: 7d
       PORT: 4000
       NODE_ENV: production

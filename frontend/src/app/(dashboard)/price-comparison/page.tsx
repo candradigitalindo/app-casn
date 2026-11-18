@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useItemComparison, useProvinces, usePermissions } from "@/lib/hooks";
 import { SarprasCategoryLabels, type SarprasCategory } from "@/lib/api/master-data";
-import { PriceUnitLabels, type ItemComparison, type ItemOffer } from "@/lib/api/vendors";
+import { type ItemComparison, type ItemOffer } from "@/lib/api/vendors";
 
 const CategoryBadgeStyles: Record<SarprasCategory, string> = {
   SARPRAS_IT: "bg-blue-100 text-blue-700 border-blue-200",

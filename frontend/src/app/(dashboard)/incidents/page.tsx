@@ -634,7 +634,7 @@ export default function IncidentsPage() {
   const [sevFilter, setSevFilter] = useState<TicketSeverity | "ALL">("ALL");
   const [createOpen, setCreateOpen] = useState(false);
   const [updateTarget, setUpdateTarget] = useState<IncidentTicket | null>(null);
-  const { canWrite } = usePermissions();
+  const { canHandleTickets, canManageField } = usePermissions();
   const [form, setForm] = useState(EMPTY_FORM);
 
   const debounced = useDebouncedSearch(search);
@@ -646,7 +646,7 @@ export default function IncidentsPage() {
   const deleteTicket = useDeleteTicket();
 
   const tickets: IncidentTicket[] = response?.data ?? [];
-  const locations: Location[] = locResponse?.data ?? [];
+  const locations: Location[] = useMemo(() => locResponse?.data ?? [], [locResponse]);
   const locMap = useMemo(
     () => Object.fromEntries(locations.map((l) => [l.id, l.name])),
     [locations]
@@ -803,9 +803,9 @@ export default function IncidentsPage() {
               key={t.id}
               ticket={t}
               locationName={locMap[t.locationId] ?? t.locationId}
-              onUpdate={canWrite ? setUpdateTarget : undefined}
+              onUpdate={canHandleTickets ? setUpdateTarget : undefined}
               onDelete={handleDelete}
-              canDelete={canWrite}
+              canDelete={canManageField}
             />
           ))}
         </div>

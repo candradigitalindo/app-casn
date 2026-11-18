@@ -1,15 +1,26 @@
 import {
+  IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ItemOwnership, RegencyType, SarprasCategory } from '@prisma/client';
+import {
+  ItemOwnership,
+  PersonnelRole,
+  RegencyType,
+  SarprasCategory,
+} from '@prisma/client';
 
 export class CreateProvinceDto {
   @ApiProperty({ example: '11' }) @IsString() @MinLength(1) code: string;
@@ -97,4 +108,23 @@ export class UpdatePersonnelRequirementDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) tenagaIt?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) elektrikal?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) sarpras?: number;
+}
+
+// Tarif honor harian tenaga teknis penyedia (pengawas berasal dari instansi).
+export class PersonnelRateDto {
+  @ApiProperty({ enum: ['KOORDINATOR', 'TENAGA_IT', 'ELEKTRIKAL', 'TENAGA_SARPRAS'] })
+  @IsIn(['KOORDINATOR', 'TENAGA_IT', 'ELEKTRIKAL', 'TENAGA_SARPRAS'])
+  role: PersonnelRole;
+
+  @ApiProperty({ example: 350000 })
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999999999999.99)
+  dailyRate: number;
+}
+
+export class SetPersonnelRatesDto {
+  @ApiProperty({ type: [PersonnelRateDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PersonnelRateDto)
+  rates: PersonnelRateDto[];
 }

@@ -8,6 +8,7 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   MinLength,
   ValidateNested,
@@ -15,7 +16,7 @@ import {
 } from 'class-validator';
 import { PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { PriceUnit, ProjectStatus } from '@prisma/client';
+import { CostCategory, PriceUnit, ProjectStatus } from '@prisma/client';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 
 export class CreateProjectDto {
@@ -67,5 +68,15 @@ export class ProjectStatusDto {
   @IsEnum(ProjectStatus) status: ProjectStatus;
 }
 export class ReviseProjectDto {
-  @IsString() @MinLength(5) reason: string;
+  @IsString() @MinLength(5) @MaxLength(1000) reason: string;
 }
+export class CostLineDto {
+  @IsEnum(CostCategory) category: CostCategory;
+  @IsString() @MinLength(2) @MaxLength(200) description: string;
+  @IsInt() @Min(0) @Max(100000) qty: number;
+  @IsString() @MinLength(1) @MaxLength(30) unit: string;
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999999999999.99) unitPrice: number;
+  @IsEnum(PriceUnit) priceUnit: PriceUnit;
+  @IsOptional() @IsString() @MaxLength(500) notes?: string;
+}
+export class UpdateCostLineDto extends PartialType(CostLineDto) {}

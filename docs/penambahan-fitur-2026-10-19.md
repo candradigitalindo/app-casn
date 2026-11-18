@@ -20,11 +20,11 @@ Perubahan password, role, atau penugasan lokasi mencabut sesi dan memutus WebSoc
 ## Alur proyek
 
 1. Catat proyek, instansi, tahun, markup, HPS opsional, dan tanggal pelaksanaan/pengajuan.
-2. Tambahkan lokasi rencana dengan provinsi, kota, kapasitas 1–500 peserta, minimal 5 hari, alamat, serta koordinat. Kebutuhan mengikuti tier standar di atas kapasitas tersebut.
+2. Tambahkan lokasi rencana dengan provinsi, kota, kapasitas 1–500 peserta, minimal 5 hari, alamat, serta koordinat. Kebutuhan mengikuti tier standar di atas kapasitas tersebut. Barang yang dinonaktifkan di master ditandai pada daftar kebutuhan dan menahan pengajuan; menyimpan ulang lokasi menghapus barang itu beserta alokasinya.
 3. Pilih vendor yang aktif, sesuai kategori, dan melayani provinsi lokasi. Satu barang dapat dibagi ke beberapa vendor. Kapasitas katalog diperiksa terhadap seluruh alokasi barang tersebut dalam proyek yang sama.
 4. Harga harian dikalikan kuantitas dan jumlah hari; harga per event dikalikan kuantitas. Perhitungan memakai desimal dan membulatkan dua angka desimal. Markup adalah persentase penambahan terhadap biaya.
 5. Pengajuan memerlukan lokasi dan alokasi lengkap serta total tidak melebihi HPS jika diisi. Snapshot penawaran tersimpan per versi. Perubahan katalog berikutnya tidak mengubah harga yang sudah dipilih atau snapshot lama.
-6. Revisi memerlukan alasan dan membuka kembali penyusunan. Pengajuan berikutnya membuat versi baru. Penawaran dapat ditandai menang/kalah atau dibatalkan sesuai status.
+6. Revisi memerlukan alasan dan membuka kembali penyusunan. Alasan, waktu, dan nama perevisi tampil pada riwayat versi. Pengajuan berikutnya membuat versi baru. Penawaran dapat ditandai menang/kalah atau dibatalkan sesuai status.
 7. Proyek menang dapat diaktifkan. Transaksi membuat lokasi operasional, barang, rincian pemasok, dan enam tahapan. Permintaan aktivasi berulang tidak menggandakan lokasi. Nama pemasok serta jumlahnya tampil pada barang lokasi; harga pengadaan tetap tersedia melalui modul pengadaan.
 8. Proyek operasional diselesaikan setelah seluruh lokasi berstatus `CLOSED`. Lokasi proyek aktif tidak dapat dihapus.
 

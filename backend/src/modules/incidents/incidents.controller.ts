@@ -1,4 +1,4 @@
-import { OPERATIONAL_ROLES } from '../../common/constants/roles';
+import { FIELD_MANAGER_ROLES, OPERATIONAL_ROLES } from '../../common/constants/roles';
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
@@ -40,7 +40,7 @@ export class IncidentsController {
   }
 
   @Patch('tickets/:id/assign')
-  @Roles(...OPERATIONAL_ROLES)
+  @Roles(...FIELD_MANAGER_ROLES)
   assign(@Param('id') id: string, @Body() dto: AssignTicketDto) {
     return this.service.assign(id, dto);
   }
@@ -72,7 +72,7 @@ export class IncidentsController {
   }
 
   @Delete('tickets/:id')
-  @Roles(...OPERATIONAL_ROLES)
+  @Roles(...FIELD_MANAGER_ROLES)
   remove(@Param('id') id: string) {
     return this.service.remove(id);
   }

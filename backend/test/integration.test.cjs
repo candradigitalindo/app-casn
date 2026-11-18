@@ -193,7 +193,7 @@ test('integrasi API pada database PostgreSQL dan Redis khusus pengujian', {
       assert.equal((await request(`/auth/sessions/${claims.sid}`, { method: 'DELETE', token: tokenViewer })).status, 200);
       await disconnected;
       assert.equal((await request('/auth/me', { token: fresh.tokens.accessToken })).status, 401);
-      const user = await createUser('REGISTRAR');
+      const user = await createUser('TECHNICAL_ELECTRICAL');
       const tokens = await Promise.all([1, 2].map(() => auth.login({ email: user.email, password: 'test-password' })));
       assert.equal((await request('/auth/logout-all', { method: 'POST', token: tokens[0].tokens.accessToken })).status, 200);
       for (const result of tokens) assert.equal((await request('/auth/me', { token: result.tokens.accessToken })).status, 401);
@@ -308,6 +308,8 @@ test('integrasi API pada database PostgreSQL dan Redis khusus pengujian', {
       await prisma.vendorItem.update({ where: { id: expensive.id }, data: { unitPrice: 999 } });
       assert.equal((await request(`/projects/${id}/proposals/1`)).body.data.sellTotal, snapshot.sellTotal);
       assert.equal((await request(`/projects/${id}/revise`, { method: 'POST', body: { reason: 'Revisi markup' } })).status, 201);
+      const revised = (await request(`/projects/${id}`)).body.data.proposals.find((p) => p.version === 1);
+      assert.equal(revised.revisionReason, 'Revisi markup'); assert.equal(revised.revisedBy.id, admin.id); assert.ok(revised.revisedAt);
       await request(`/projects/${id}/requirements/${requirement.id}`, { method: 'PATCH', body: { marginPct: 20 } });
       assert.equal((await request(`/projects/${id}/submit`, { method: 'POST' })).status, 201);
       assert.equal(Number((await request(`/projects/${id}/proposals/2`)).body.data.sellTotal), 204);
@@ -327,6 +329,158 @@ test('integrasi API pada database PostgreSQL dan Redis khusus pengujian', {
       assert.equal((await request(`/projects/${id}/status`, { method: 'POST', body: { status: 'SELESAI' } })).status, 409);
       await prisma.location.update({ where: { id: locationId }, data: { status: 'CLOSED' } });
       assert.equal((await request(`/projects/${id}/status`, { method: 'POST', body: { status: 'SELESAI' } })).status, 201);
+    });
+
+    await t.test('master barang nonaktif tidak mengunci pengajuan dan dihapus saat lokasi disimpan ulang', async () => {
+      await prisma.masterItem.updateMany({ data: { isActive: false } });
+      const masters = await Promise.all([7801, 7802].map((no) => prisma.masterItem.upsert({ where: { no }, create: { no, name: `Barang ${no}`, category: 'SARPRAS_IT', unit: 'unit', qty100: 2, qty200: 2, qty300: 2, qty400: 2, qty500: 2 }, update: { isActive: true } })));
+      const province = await prisma.province.create({ data: { code: `Q${run}`, name: `Provinsi master nonaktif ${run}` } });
+      const vendor = await prisma.vendor.create({ data: { code: `MASTER-${run}`, name: 'Vendor master', categories: ['SARPRAS_IT'], coverages: { create: { provinceId: province.id } } } });
+      await prisma.vendorItem.createMany({ data: masters.map((m) => ({ vendorId: vendor.id, masterItemId: m.id, qty: 10, unitPrice: 10, priceUnit: 'PER_HARI' })) });
+      const id = (await request('/projects', { method: 'POST', body: { name: 'Proyek master nonaktif', agencyName: 'Instansi audit', fiscalYear: 2026, defaultMarginPct: 10 } })).body.data.id;
+      const plan = (await request(`/projects/${id}/locations`, { method: 'POST', body: { name: 'Lokasi master', provinceId: province.id, city: 'Kota uji', capacity: 100, days: 5, address: 'Alamat', latitude: -6.2, longitude: 106.8 } })).body.data.locations[0];
+      assert.equal((await request(`/projects/${id}/auto-allocate`, { method: 'POST' })).body.data.missing.length, 0);
+      assert.equal((await request(`/master-data/items/${masters[1].id}`, { method: 'PATCH', body: { isActive: false } })).status, 200);
+      const blocked = (await request(`/projects/${id}`)).body.data;
+      assert.equal(blocked.summary.inactiveLines, 1); assert.equal(blocked.summary.missingLines, 0);
+      const submit = await request(`/projects/${id}/submit`, { method: 'POST' });
+      assert.equal(submit.status, 400); assert.match(submit.body.message, /dinonaktifkan/);
+      assert.equal((await request(`/projects/${id}/auto-allocate`, { method: 'POST' })).body.data.missing.length, 0);
+      const resaved = (await request(`/projects/${id}/locations/${plan.id}`, { method: 'PATCH', body: { days: 5 } })).body.data;
+      assert.deepEqual(resaved.locations[0].requirements.map((r) => r.masterItemId), [masters[0].id]);
+      assert.equal(resaved.summary.inactiveLines, 0);
+      assert.equal((await request(`/projects/${id}/submit`, { method: 'POST' })).status, 201);
+    });
+
+    let rabProject, rabVendor;
+    await t.test('RAB internal per event memuat honor tenaga teknis otomatis, biaya operasional, dan ekspor Excel', async () => {
+      await prisma.masterPersonnelRequirement.upsert({ where: { capacity: 100 }, create: { capacity: 100, koordinator: 1, tenagaIt: 2, elektrikal: 1, sarpras: 0 }, update: { koordinator: 1, tenagaIt: 2, elektrikal: 1, sarpras: 0 } });
+      assert.equal((await request('/master-data/personnel-rates', { token: tokenViewer })).status, 403);
+      const rates = await request('/master-data/personnel-rates', { method: 'PUT', body: { rates: [{ role: 'KOORDINATOR', dailyRate: 300000 }, { role: 'TENAGA_IT', dailyRate: 200000 }, { role: 'ELEKTRIKAL', dailyRate: 150000 }] } });
+      assert.equal(rates.status, 200); assert.equal(rates.body.data.find((r) => r.role === 'TENAGA_IT').dailyRate, '200000.00');
+      await prisma.masterItem.updateMany({ data: { isActive: false } });
+      const master = await prisma.masterItem.upsert({ where: { no: 7901 }, create: { no: 7901, name: 'Laptop RAB', category: 'SARPRAS_IT', unit: 'unit', qty100: 2, qty200: 2, qty300: 2, qty400: 2, qty500: 2 }, update: { isActive: true } });
+      const province = await prisma.province.create({ data: { code: `R${run}`, name: `Provinsi RAB ${run}` } });
+      rabVendor = await prisma.vendor.create({ data: { code: `RAB-${run}`, name: 'Vendor RAB', categories: ['SARPRAS_IT'], coverages: { create: { provinceId: province.id } } } });
+      await prisma.vendorItem.create({ data: { vendorId: rabVendor.id, masterItemId: master.id, qty: 10, unitPrice: 1000000, priceUnit: 'PER_HARI' } });
+      rabProject = (await request('/projects', { method: 'POST', body: { name: 'Proyek RAB', agencyName: 'Instansi audit', fiscalYear: 2026, defaultMarginPct: 60 } })).body.data.id;
+      const plan = (await request(`/projects/${rabProject}/locations`, { method: 'POST', body: { name: 'Lokasi RAB', provinceId: province.id, city: 'Kota uji', capacity: 100, days: 5, address: 'Alamat', latitude: -6.2, longitude: 106.8 } })).body.data.locations[0];
+      assert.deepEqual(plan.costLines.map((l) => [l.personnelRole, l.qty, l.perEventPrice]), [['KOORDINATOR', 1, '1500000.00'], ['TENAGA_IT', 2, '1000000.00'], ['ELEKTRIKAL', 1, '750000.00']]);
+      assert.equal((await request(`/projects/${rabProject}/auto-allocate`, { method: 'POST' })).status, 201);
+      assert.equal((await request(`/projects/${rabProject}/locations/${plan.id}/costs`, { method: 'POST', body: { category: 'TRANSPORTASI', description: 'Mobilisasi tim', qty: 2, unit: 'trip', unitPrice: 500000, priceUnit: 'PER_EVENT' } })).status, 201);
+      const koordinator = plan.costLines.find((l) => l.personnelRole === 'KOORDINATOR');
+      assert.equal((await request(`/projects/${rabProject}/costs/${koordinator.id}`, { method: 'PATCH', body: { qty: 5 } })).status, 400);
+      assert.equal((await request(`/projects/${rabProject}/costs/${koordinator.id}`, { method: 'DELETE' })).status, 400);
+      const repriced = await request(`/projects/${rabProject}/costs/${koordinator.id}`, { method: 'PATCH', body: { unitPrice: 350000 } });
+      assert.equal(repriced.status, 200);
+      const s = repriced.body.data.summary;
+      assert.deepEqual([s.costTotal, s.sellTotal, s.extraTotal, s.rabTotal, s.netProfit], ['10000000.00', '16000000.00', '5500000.00', '15500000.00', '500000.00']);
+      const rab = (await request(`/projects/${rabProject}/rab`)).body.data;
+      const [sarpras, personnel, operational] = rab.locations[0].sections;
+      assert.deepEqual([sarpras.lines[0].detail, sarpras.lines[0].perEventPrice, sarpras.lines[0].subtotal], ['Vendor RAB', '5000000.00', '10000000.00']);
+      assert.deepEqual([personnel.total, operational.total, rab.summary.netProfit], ['4500000.00', '1000000.00', '500000.00']);
+      assert.equal((await request(`/projects/${rabProject}/rab`, { token: tokenViewer })).status, 403);
+      const exported = await fetch(`${base}/api/v1/projects/${rabProject}/rab/export`, { headers: { Authorization: `Bearer ${tokenAdmin}` } });
+      assert.equal(exported.status, 200); assert.match(exported.headers.get('content-type'), /spreadsheetml/);
+      assert.equal(Buffer.from(await exported.arrayBuffer()).subarray(0, 2).toString(), 'PK');
+    });
+
+    await t.test('realisasi pengeluaran lokasi dibandingkan RAB serta dibatasi peran dan lokasi', async () => {
+      assert.equal((await request(`/projects/${rabProject}/submit`, { method: 'POST' })).status, 201);
+      assert.equal((await request(`/projects/${rabProject}/status`, { method: 'POST', body: { status: 'MENANG' } })).status, 201);
+      const operational = (await request(`/projects/${rabProject}/activate`, { method: 'POST' })).body.data.locations[0].locationId;
+      const expense = (body, token) => request('/expenses', { method: 'POST', token, body: { expenseDate: '2026-11-18', ...body } });
+      assert.equal((await expense({ locationId: operational, category: 'SEWA_SARPRAS', description: 'Pelunasan vendor', amount: 9000000, vendorId: rabVendor.id })).status, 201);
+      assert.equal((await expense({ locationId: operational, category: 'TRANSPORTASI', description: 'Tiket tim', amount: 1200000 })).status, 201);
+      assert.equal((await expense({ locationId: operational, category: 'KONSUMSI', description: 'Tanggal salah', amount: 1, expenseDate: '2026-02-30' })).status, 400);
+      const realization = (await request(`/projects/${rabProject}/realization`)).body.data;
+      const rows = Object.fromEntries(realization.locations[0].categories.map((c) => [c.category, [c.budget, c.actual, c.variance]]));
+      assert.deepEqual(rows.SEWA_SARPRAS, ['10000000.00', '9000000.00', '1000000.00']);
+      assert.deepEqual(rows.TRANSPORTASI, ['1000000.00', '1200000.00', '-200000.00']);
+      assert.deepEqual([realization.budgetTotal, realization.actualTotal], ['15500000.00', '10200000.00']);
+      const summary = (await request(`/expenses/summary?locationId=${operational}`)).body.data;
+      assert.deepEqual([summary.budget.total, summary.actualTotal, summary.actual.TRANSPORTASI], [15500000, 10200000, 1200000]);
+      // Koordinator hanya mencatat dan melihat lokasinya; anggaran RAB tidak dibuka untuknya.
+      assert.equal((await expense({ locationId: operational, category: 'KONSUMSI', description: 'Lokasi lain', amount: 1 }, tokenScoped)).status, 403);
+      const own = await expense({ locationId: locA.id, category: 'KONSUMSI', description: 'Konsumsi tim', amount: 250000 }, tokenScoped);
+      assert.equal(own.status, 201);
+      const list = await request('/expenses', { token: tokenScoped });
+      assert.ok(list.body.data.length >= 1 && list.body.data.every((row) => row.locationId === locA.id));
+      assert.equal((await request(`/expenses/summary?locationId=${locA.id}`, { token: tokenScoped })).body.data.budget, null);
+      assert.equal((await request('/expenses', { token: tokenViewer })).status, 403);
+      const ledger = await fetch(`${base}/api/v1/expenses/export?locationId=${operational}`, { headers: { Authorization: `Bearer ${tokenAdmin}` } });
+      assert.equal(ledger.status, 200); assert.equal(Buffer.from(await ledger.arrayBuffer()).subarray(0, 2).toString(), 'PK');
+      // Catatan keuangan menahan penghapusan lokasi.
+      const spare = await createLocation('expense');
+      assert.equal((await expense({ locationId: spare.id, category: 'LAINNYA', description: 'Biaya lain', amount: 1000 })).status, 201);
+      const blocked = await request(`/locations/${spare.id}`, { method: 'DELETE' });
+      assert.equal(blocked.status, 409); assert.match(blocked.body.message, /pengeluaran/);
+      assert.equal((await request(`/expenses/${own.body.data.id}`, { method: 'DELETE', token: tokenScoped })).status, 200);
+    });
+
+    await t.test('peran mengikuti fungsi: teknisi, harga vendor, detail akun, dan lokasi koordinator', async () => {
+      const technician = await createUser('TECHNICAL_SARPRAS', locA.id);
+      const tokenTech = (await auth.login({ email: technician.email, password: 'test-password' })).tokens.accessToken;
+      // Teknisi menangani tiket; penugasan, penghapusan, dan data lapangan lain milik pengelola lokasi.
+      const ticket = await request('/incidents/tickets', { token: tokenTech, method: 'POST', body: { locationId: locA.id, severity: 'LOW', category: 'IT_HARDWARE', title: 'Tiket teknisi', description: 'Kabel longgar' } });
+      assert.equal(ticket.status, 201);
+      const ticketPath = `/incidents/tickets/${ticket.body.data.id}`;
+      assert.equal((await request(`${ticketPath}/status`, { token: tokenTech, method: 'PATCH', body: { status: 'IN_PROGRESS' } })).status, 200);
+      assert.equal((await request(`${ticketPath}/notes`, { token: tokenTech, method: 'POST', body: { note: 'Sedang dicek' } })).status, 201);
+      assert.equal((await request(`${ticketPath}/assign`, { token: tokenTech, method: 'PATCH', body: { assignedTo: 'Teknisi lain' } })).status, 403);
+      assert.equal((await request(ticketPath, { token: tokenTech, method: 'DELETE' })).status, 403);
+      const unknown = '00000000-0000-4000-8000-000000000000';
+      for (const [method, path] of [['POST', '/documents'], ['DELETE', `/berita-acara/${unknown}`], ['POST', '/personnel'], ['POST', '/personnel/attendance'], ['PATCH', `/stages/${unknown}`]]) {
+        assert.equal((await request(path, { token: tokenTech, method, body: {} })).status, 403, `${method} ${path}`);
+      }
+      assert.equal((await request('/installations/progress', { token: tokenTech, method: 'POST', body: {} })).status, 400);
+      assert.equal((await request(ticketPath, { token: tokenScoped, method: 'DELETE' })).status, 200);
+      // Harga vendor khusus tim pengadaan; koordinator tetap dapat memilih pemasok.
+      assert.equal((await request('/vendors', { token: tokenScoped })).status, 200);
+      assert.equal((await request('/vendors', { token: tokenViewer })).status, 403);
+      for (const token of [tokenScoped, tokenViewer, tokenTech]) {
+        assert.equal((await request('/vendors/items/comparison', { token })).status, 403);
+        assert.equal((await request(`/vendors/${rabVendor.id}/items`, { token })).status, 403);
+      }
+      assert.equal((await request('/vendors/items/comparison')).status, 200);
+      assert.equal((await request(`/users/${admin.id}`, { token: tokenViewer })).status, 403);
+      assert.equal((await request(`/users/${admin.id}`)).status, 200);
+      // Koordinator wajib terikat lokasi; peran lain boleh dilepas dari lokasinya.
+      const coordinator = { name: 'Koordinator baru', email: `koordinator-${run}@example.test`, password: 'test-password', role: 'COORDINATOR' };
+      const rejected = await request('/users', { method: 'POST', body: coordinator });
+      assert.equal(rejected.status, 400); assert.match(rejected.body.message, /Koordinator Lokasi wajib/);
+      assert.equal((await request('/users', { method: 'POST', body: { ...coordinator, locationId: locA.id } })).status, 201);
+      assert.equal((await request(`/users/${scoped.id}`, { method: 'PATCH', body: { locationId: null } })).status, 400);
+      const released = await request(`/users/${technician.id}`, { method: 'PATCH', body: { locationId: null } });
+      assert.equal(released.status, 200); assert.equal(released.body.data.locationId, null);
+      // Akun koordinator lama tanpa lokasi tidak dapat login maupun diaktifkan ulang.
+      const legacy = await prisma.user.create({ data: { email: `koordinator-lama-${run}@example.test`, name: 'Koordinator lama', role: 'COORDINATOR', password } });
+      await assert.rejects(auth.login({ email: legacy.email, password: 'test-password' }), /belum ditugaskan/);
+      assert.equal((await request(`/users/${legacy.id}/toggle-active`, { method: 'PATCH' })).status, 200);
+      assert.equal((await request(`/users/${legacy.id}/toggle-active`, { method: 'PATCH' })).status, 400);
+    });
+
+    await t.test('tenaga teknis menyimpan pas foto dan KTP; KTP hanya terbuka untuk pengelola lapangan', async () => {
+      const { randomUUID } = require('node:crypto');
+      const photo = `/uploads/${randomUUID()}.png`, ktp = `/uploads/${randomUUID()}.pdf`;
+      const body = { name: 'Personel berfoto', role: 'TENAGA_IT', nik: `32${String(run).slice(-14)}`, photoUrl: photo, ktpFileUrl: ktp, ktpFileName: 'ktp.pdf' };
+      assert.equal((await request('/personnel', { method: 'POST', body: { ...body, photoUrl: `/uploads/${randomUUID()}.pdf` } })).status, 400);
+      assert.equal((await request('/personnel', { method: 'POST', body: { ...body, ktpFileUrl: 'https://contoh.test/ktp.png' } })).status, 400);
+      const created = await request('/personnel', { method: 'POST', body });
+      assert.equal(created.status, 201);
+      const id = created.body.data.id;
+      const find = async (token) => (await request(`/personnel?search=${body.nik}`, { token })).body.data.find((p) => p.id === id);
+      const forAdmin = await find(tokenAdmin);
+      assert.ok(forAdmin.photoUrl.startsWith(`${photo}?token=`) && forAdmin.ktpFileUrl.startsWith(`${ktp}?token=`));
+      assert.equal(forAdmin.ktpFileName, 'ktp.pdf');
+      const forViewer = await find(tokenViewer);
+      assert.ok(forViewer.photoUrl.startsWith(`${photo}?token=`));
+      assert.equal(forViewer.ktpFileUrl, undefined); assert.equal(forViewer.ktpFileName, undefined);
+      // Tautan bertanda tangan kembali ke bentuk kanonik saat disimpan ulang; null menghapus KTP.
+      assert.equal((await request(`/personnel/${id}`, { method: 'PATCH', body: { photoUrl: forAdmin.photoUrl, ktpFileUrl: null, ktpFileName: null } })).status, 200);
+      const stored = await prisma.personnel.findUnique({ where: { id } });
+      assert.deepEqual([stored.photoUrl, stored.ktpFileUrl, stored.ktpFileName], [photo, null, null]);
+      assert.equal((await request(`/personnel/${id}`, { method: 'DELETE' })).status, 200);
     });
 
     await t.test('notifikasi tidak berulang, hanya pemilik dapat membaca, dan health membatasi diagnostik', async () => {

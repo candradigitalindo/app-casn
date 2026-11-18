@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
@@ -24,7 +24,7 @@ RUN pnpm build
 # menghasilkan index.html per-route (out/dashboard/index.html dst). Flag -s
 # (SPA mode) memaksa SEMUA route ke index.html root, sehingga reload /dashboard/
 # menyajikan halaman home -> hydration mismatch -> halaman blank.
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 
 WORKDIR /app
 

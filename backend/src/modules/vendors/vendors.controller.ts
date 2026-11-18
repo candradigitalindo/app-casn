@@ -12,6 +12,8 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { ok } from '../../common/dto/api-response.dto';
 
 const MANAGE_ROLES = [UserRole.SUPER_ADMIN, UserRole.LOGISTICS] as const;
+// Koordinator memilih pemasok saat mencatat pengeluaran; harga vendor tetap khusus tim pengadaan.
+const READ_ROLES = [...MANAGE_ROLES, UserRole.COORDINATOR] as const;
 
 @ApiTags('Vendors')
 @ApiBearerAuth()
@@ -20,6 +22,7 @@ export class VendorsController {
   constructor(private readonly service: VendorsService) {}
 
   @Get()
+  @Roles(...READ_ROLES)
   @ApiOperation({ summary: 'Daftar vendor rekanan (filter kategori, provinsi cakupan, pencarian)' })
   async findAll(
     @Query('search') search?: string,
@@ -39,6 +42,7 @@ export class VendorsController {
 
   // Perhatian: rute statis ini wajib dideklarasikan SEBELUM ':id'.
   @Get('items/comparison')
+  @Roles(...MANAGE_ROLES)
   @ApiOperation({
     summary:
       'Perbandingan harga antar vendor per item (urut biaya efektif per event: per-hari × jumlah hari vs flat per-event)',
@@ -60,6 +64,7 @@ export class VendorsController {
   }
 
   @Get(':id')
+  @Roles(...READ_ROLES)
   @ApiOperation({ summary: 'Detail vendor beserta cakupan wilayah' })
   async findOne(@Param('id') id: string) {
     return ok(await this.service.findOne(id));
@@ -87,6 +92,7 @@ export class VendorsController {
   }
 
   @Get(':id/items')
+  @Roles(...MANAGE_ROLES)
   @ApiOperation({ summary: 'Daftar barang & harga vendor (mengacu master item)' })
   async getItems(@Param('id') id: string) {
     return ok(await this.service.getItems(id));

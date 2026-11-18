@@ -99,6 +99,14 @@ export interface PersonnelRequirementPayload {
   sarpras: number;
 }
 
+// Tarif honor harian tenaga teknis untuk RAB internal
+export interface PersonnelRate {
+  role: string;
+  label: string;
+  dailyRate: string;
+  updatedAt: string | null;
+}
+
 export const masterDataApi = {
   // Provinsi
   getProvinces: (search?: string): Promise<ApiResponse<Province[]>> =>
@@ -157,4 +165,10 @@ export const masterDataApi = {
 
   deletePersonnelRequirement: (id: string): Promise<ApiResponse<null>> =>
     apiClient.delete(`/api/v1/master-data/personnel-requirements/${id}`),
+
+  getPersonnelRates: (): Promise<ApiResponse<PersonnelRate[]>> =>
+    apiClient.get('/api/v1/master-data/personnel-rates'),
+
+  setPersonnelRates: (rates: { role: string; dailyRate: number }[]): Promise<ApiResponse<PersonnelRate[]>> =>
+    apiClient.put('/api/v1/master-data/personnel-rates', { rates }),
 };

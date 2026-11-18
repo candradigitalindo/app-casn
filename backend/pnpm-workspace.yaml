@@ -6,3 +6,16 @@ onlyBuiltDependencies:
   - msgpackr-extract
   - prisma
   - esbuild
+
+# @nestjs/platform-express dan platform-socket.io 10.x mematok versi yang punya
+# celah DoS; paksa rilis perbaikan dalam major yang sama.
+overrides:
+  express: 4.22.3
+  body-parser: 1.20.9
+  multer: 2.5.0
+  proxy-addr: 2.0.8
+  socket.io: 4.8.4
+  socket.io-adapter: 2.5.8
+  socket.io-parser: 4.2.7
+  engine.io: 6.6.11
+  ws: 8.21.3

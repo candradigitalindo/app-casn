@@ -215,6 +215,32 @@ class ApiClient {
     return response.data;
   }
 
+  // Unduh berkas hasil ekspor (Excel) dengan header otorisasi sesi aktif.
+  async download(url: string, filename: string, params?: Record<string, unknown>): Promise<void> {
+    let response;
+    try {
+      response = await this.client.get<Blob>(url, { params, responseType: 'blob' });
+    } catch (error) {
+      // Interceptor meneruskan body respons; pada responseType blob isinya Blob JSON.
+      if (error instanceof Blob) {
+        let body: Partial<ApiError> = {};
+        try {
+          body = JSON.parse(await error.text());
+        } catch {
+          // Bukan JSON; pakai pesan umum.
+        }
+        throw { ...body, message: body.message ?? 'Berkas gagal diunduh' };
+      }
+      throw error;
+    }
+    const href = URL.createObjectURL(response.data);
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(href);
+  }
+
   // File Upload
   async uploadFile<T>(url: string, file: File, config?: AxiosRequestConfig): Promise<ApiResponse<T>> {
     const formData = new FormData();

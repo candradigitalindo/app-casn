@@ -2,6 +2,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { OperationsModule } from './modules/operations/operations.module';
 import { SessionsModule } from './modules/sessions/sessions.module';
 import { ProjectsModule } from './modules/projects/projects.module';
+import { ExpensesModule } from './modules/expenses/expenses.module';
 import { Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -104,6 +105,7 @@ const FRONTEND_DIST =
     MasterDataModule,
     VendorsModule,
     ProjectsModule,
+    ExpensesModule,
     JobsModule, NotificationsModule, OperationsModule,
   ],
   providers: [

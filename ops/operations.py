@@ -79,8 +79,10 @@ def restore_check():
     try:
         run('docker', 'run', '-d', '--rm', '--network', 'none', '--name', container,
             '--tmpfs', '/var/lib/postgresql/data:rw,size=536870912', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', '-e', 'POSTGRES_DB=sipp_restore', 'postgres:16-alpine', stdout=subprocess.DEVNULL)
+        # Cek lewat TCP: server sementara saat inisialisasi image hanya membuka socket
+        # Unix lalu dimatikan, sehingga socket bisa "siap" sebelum server final berjalan.
         for attempt in range(60):
-            ready = subprocess.run(['docker', 'exec', container, 'pg_isready', '-U', 'postgres', '-d', 'sipp_restore'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            ready = subprocess.run(['docker', 'exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'sipp_restore'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
             if ready.returncode == 0:
                 break
             time.sleep(1)

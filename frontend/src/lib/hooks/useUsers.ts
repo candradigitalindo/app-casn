@@ -1,6 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { usersApi, CreateUserDto } from '@/lib/api/users';
-import type { User } from '@/types/models';
 import { handleQueryError } from '@/lib/api-client';
 
 const userKeys = {

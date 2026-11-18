@@ -147,6 +147,9 @@ export class LocationsService {
       if (await tx.projectLocation.count({ where: { locationId: id, project: { status: { notIn: ['SELESAI', 'DIBATALKAN'] } } } })) {
         throw new ConflictException('Lokasi masih terhubung ke proyek aktif. Selesaikan proyek sebelum menghapus lokasi.');
       }
+      if (await tx.locationExpense.count({ where: { locationId: id } })) {
+        throw new ConflictException('Lokasi memiliki catatan pengeluaran operasional. Catatan keuangan harus disimpan sehingga lokasi tidak dapat dihapus.');
+      }
       // FK SetNull tidak boleh mengubah akun lokal menjadi akun cakupan global.
       await tx.userSession.updateMany({ where: { user: { locationId: id }, revokedAt: null }, data: { revokedAt: new Date() } });
       await tx.user.updateMany({ where: { locationId: id }, data: { isActive: false } });

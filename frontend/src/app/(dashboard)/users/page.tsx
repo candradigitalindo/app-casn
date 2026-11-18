@@ -30,7 +30,6 @@ const ROLE_COLORS: Record<UserRole, string> = {
   [UserRole.TECHNICAL_IT]:         "bg-cyan-100 text-cyan-700",
   [UserRole.TECHNICAL_ELECTRICAL]: "bg-orange-100 text-orange-700",
   [UserRole.TECHNICAL_SARPRAS]:    "bg-teal-100 text-teal-700",
-  [UserRole.REGISTRAR]:            "bg-pink-100 text-pink-700",
   [UserRole.SUPERVISOR]:           "bg-indigo-100 text-indigo-700",
   [UserRole.PIMPINAN]:             "bg-slate-200 text-slate-800",
   [UserRole.PPK]:                  "bg-lime-100 text-lime-700",
@@ -80,8 +79,11 @@ function UserDialog({
     setForm((f) => ({ ...f, [key]: val }));
   }
 
+  // Koordinator tanpa lokasi akan berlaku untuk semua titik, jadi backend menolaknya.
+  const requiresLocation = form.role === UserRole.COORDINATOR;
+
   function handleSubmit() {
-    if (!form.name || !form.email || !form.role) return;
+    if (!form.name || !form.email || !form.role || (requiresLocation && !form.locationId)) return;
     // String kosong → undefined: locationId "" akan melanggar FK di backend.
     const normalized = {
       ...form,
@@ -96,14 +98,15 @@ function UserDialog({
       const payload: Parameters<typeof update.mutate>[0]["data"] = {
         name: normalized.name, email: normalized.email, role: normalized.role,
         phone: normalized.phone,
-        locationId: isBknRole ? null : normalized.locationId,
+        // null melepas penugasan lama; undefined tidak mengubah apa pun di backend.
+        locationId: isBknRole ? null : normalized.locationId ?? null,
         instansi: normalized.instansi,
         ...(changePassword && form.password ? { password: form.password } : {}),
       };
       update.mutate({ id: user.id, data: payload }, { onSuccess: () => onOpenChange(false) });
     } else {
       if (!form.password) return;
-      create.mutate(normalized, { onSuccess: () => onOpenChange(false) });
+      create.mutate({ ...normalized, locationId: isBknRole ? undefined : normalized.locationId }, { onSuccess: () => onOpenChange(false) });
     }
   }
 
@@ -111,12 +114,11 @@ function UserDialog({
 
   const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
     [UserRole.SUPER_ADMIN]: "Akses penuh ke seluruh fitur dan manajemen pengguna.",
-    [UserRole.LOGISTICS]: "Mengelola pengiriman logistik dan inventaris.",
-    [UserRole.COORDINATOR]: "Koordinator titik lokasi, akses monitoring penuh.",
-    [UserRole.TECHNICAL_IT]: "Tenaga teknis IT, akses instalasi dan insiden.",
-    [UserRole.TECHNICAL_ELECTRICAL]: "Tenaga teknis elektrikal, akses instalasi.",
-    [UserRole.TECHNICAL_SARPRAS]: "Tenaga teknis sarana prasarana, akses instalasi.",
-    [UserRole.REGISTRAR]: "Petugas registrasi peserta di titik lokasi.",
+    [UserRole.LOGISTICS]: "Pengadaan & RAB, logistik, titik lokasi, tenaga teknis, dokumen, dan pengeluaran semua lokasi.",
+    [UserRole.COORDINATOR]: "Wajib terikat satu titik lokasi. Mengelola tahapan, BA, instalasi, insiden, tenaga teknis, presensi, dokumen, penerimaan logistik, dan pengeluaran lokasinya.",
+    [UserRole.TECHNICAL_IT]: "Tenaga teknis IT — memperbarui instalasi dan menangani tiket insiden.",
+    [UserRole.TECHNICAL_ELECTRICAL]: "Tenaga teknis elektrikal — memperbarui instalasi dan menangani tiket insiden.",
+    [UserRole.TECHNICAL_SARPRAS]: "Tenaga teknis sarana prasarana — memperbarui instalasi dan menangani tiket insiden.",
     [UserRole.SUPERVISOR]: "Pengawas lapangan instansi — menyetujui/menolak berita acara, akses laporan dan monitoring.",
     [UserRole.PIMPINAN]: "Pimpinan instansi — akses dashboard dan laporan (hanya lihat).",
     [UserRole.PPK]: "Pejabat Pembuat Komitmen — akses dashboard dan laporan (hanya lihat).",
@@ -125,15 +127,15 @@ function UserDialog({
 
   // Daftar lokasi untuk dropdown penugasan (admin tidak ter-scope)
   const { data: locResponse } = useLocations({});
-  const locationOptions = locResponse?.data ?? [];
+  const locationOptions = useMemo(() => locResponse?.data ?? [], [locResponse]);
   const NO_LOCATION = "__none__";
 
   const locationSelectOptions: SearchableSelectOption[] = useMemo(
     () => [
-      { value: NO_LOCATION, label: "Tanpa lokasi — akses seluruh data" },
+      ...(requiresLocation ? [] : [{ value: NO_LOCATION, label: "Tanpa lokasi — akses seluruh data" }]),
       ...locationOptions.map((l) => ({ value: l.id, label: l.name, keywords: l.code })),
     ],
-    [locationOptions]
+    [locationOptions, requiresLocation]
   );
 
   return (
@@ -217,10 +219,16 @@ function UserDialog({
               </div>
             ) : (
               <div className="space-y-1.5">
-                <Label>Titik Lokasi <span className="text-muted-foreground font-normal">(opsional)</span></Label>
+                <Label>
+                  Titik Lokasi{" "}
+                  {requiresLocation
+                    ? <span className="text-destructive">*</span>
+                    : <span className="text-muted-foreground font-normal">(opsional)</span>}
+                </Label>
                 <SearchableSelect
                   options={locationSelectOptions}
-                  value={form.locationId || NO_LOCATION}
+                  value={form.locationId || (requiresLocation ? "" : NO_LOCATION)}
+                  placeholder="Pilih titik lokasi"
                   onValueChange={(v) => set("locationId", v === NO_LOCATION ? "" : v)}
                   searchPlaceholder="Cari lokasi..."
                   className="w-full"
@@ -247,7 +255,9 @@ function UserDialog({
                   }
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Pengguna yang terikat ke satu titik lokasi hanya dapat melihat data lokasi tersebut.
+                  {requiresLocation
+                    ? "Koordinator wajib ditugaskan ke satu titik lokasi dan hanya melihat data lokasi tersebut."
+                    : "Pengguna yang terikat ke satu titik lokasi hanya dapat melihat data lokasi tersebut."}
                 </p>
               </div>
             )}
@@ -263,6 +273,7 @@ function UserDialog({
               !form.name || !form.email || !form.role ||
               (needsPassword && !form.password) ||
               (form.role === UserRole.SUPERVISOR && !form.instansi) ||
+              (requiresLocation && !form.locationId) ||
               isPending
             }
           >

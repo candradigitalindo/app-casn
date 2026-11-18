@@ -1,5 +1,5 @@
 import { apiClient } from '../api-client';
-import type { Location, DashboardStats } from '@/types/models';
+import type { Location, DashboardStats, LocationItem } from '@/types/models';
 import { LocationStatus } from '@/types/enums';
 
 // Types
@@ -36,7 +36,7 @@ export const locationsApi = {
 
   // Update capacity & auto-scale items
   updateCapacity: (id: string, capacity: number) =>
-    apiClient.patch<{ location: Location; updatedItems: any[] }>(`/api/v1/locations/${id}/capacity`, { capacity }),
+    apiClient.patch<{ location: Location; updatedItems: LocationItem[] }>(`/api/v1/locations/${id}/capacity`, { capacity }),
 
   // Delete location (admin only)
   deleteLocation: (id: string) =>

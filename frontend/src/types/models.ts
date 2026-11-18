@@ -315,7 +315,11 @@ export interface Personnel {
   phone?: string | null;
   notes?: string | null;
   // Data pribadi
+  photoUrl?: string | null;
   nik?: string | null;
+  // Hanya dikirim server untuk Super Admin, Tim Logistik, dan Koordinator.
+  ktpFileUrl?: string | null;
+  ktpFileName?: string | null;
   birthPlace?: string | null;
   birthDate?: string | null;
   gender?: Gender | null;

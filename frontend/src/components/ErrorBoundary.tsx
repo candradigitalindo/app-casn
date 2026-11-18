@@ -41,8 +41,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   private logToMonitoringService(error: Error, errorInfo: React.ErrorInfo) {
     // In production, send to error monitoring service
-    if (typeof window !== 'undefined' && (window as any).Sentry) {
-      (window as any).Sentry.captureException(error, {
+    const sentry =
+      typeof window !== 'undefined'
+        ? (window as Window & { Sentry?: { captureException: (error: Error, context?: object) => void } }).Sentry
+        : undefined;
+    if (sentry) {
+      sentry.captureException(error, {
         contexts: {
           react: {
             componentStack: errorInfo.componentStack,

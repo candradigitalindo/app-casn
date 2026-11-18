@@ -22,6 +22,12 @@ import {
   ArrowRight,
   Download,
   Layers,
+  Wallet,
+  Handshake,
+  Store,
+  Database,
+  Bell,
+  Activity,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -207,21 +213,21 @@ const SECTIONS: Section[] = [
     title: "Titik Lokasi",
     icon: MapPin,
     accent: "emerald",
-    roles: ["Super Admin", "Koordinator", "Pengawas Instansi (lihat)"],
+    roles: ["Super Admin", "Tim Logistik", "Koordinator", "Pengawas Instansi (lihat)"],
     description:
       "Mengelola seluruh tempat pelaksanaan seleksi. Setiap lokasi melewati 6 tahap berurutan: Persiapan → Instalasi → Uji Fungsi → Pelaksanaan → Deinstalasi → Serah Terima.",
     steps: [
       { label: "Klik menu Titik Lokasi di sidebar" },
       { label: "Daftar lokasi tampil lengkap dengan status, provinsi, kota, dan kapasitas" },
       { label: "Gunakan filter Status atau kotak pencarian untuk menyaring daftar" },
-      { label: "Klik tombol Tambah Lokasi untuk menambah titik baru (Super Admin)" },
+      { label: "Klik tombol Tambah Lokasi untuk menambah titik baru (Super Admin dan Tim Logistik)" },
       {
         label: "Klik ikon titik tiga pada kartu lokasi untuk membuka menu aksi",
         detail: "Tahapan Pekerjaan, Info Singkat, Edit, atau Hapus",
       },
       {
         label: "Pilih Tahapan Pekerjaan untuk memantau & memperbarui progres 6 fase beserta berita acara dan foto",
-        detail: "Berita Acara perlu disetujui Pengawas Lapangan sebelum dianggap final",
+        detail: "Tahapan dan berita acara diperbarui Super Admin, Tim Logistik, atau Koordinator; persetujuan BA oleh Pengawas Lapangan",
       },
     ],
     tips: [
@@ -351,9 +357,13 @@ const SECTIONS: Section[] = [
         detail: "IT Software, IT Hardware, Kelistrikan, Jaringan, Sarana Prasarana, atau Lainnya",
       },
       { label: "Klik Kirim Laporan — tiket muncul di daftar dan tim terkait ditugaskan otomatis" },
-      { label: "Pantau dan perbarui status penanganan tiket melalui tombol Update" },
+      {
+        label: "Pantau dan perbarui status penanganan tiket melalui tombol Update",
+        detail: "Status: Super Admin, Tim Logistik, Koordinator, dan Tenaga Teknis · Hapus tiket: Super Admin, Tim Logistik, dan Koordinator",
+      },
     ],
     tips: [
+      "Semua pengguna, termasuk pengawas instansi, dapat membuat tiket.",
       "Insiden Kritis memiliki SLA paling ketat — laporkan segera.",
       "Sertakan foto kondisi bermasalah agar penanganan lebih cepat.",
     ],
@@ -381,20 +391,27 @@ const SECTIONS: Section[] = [
     title: "Tenaga Teknis",
     icon: HardHat,
     accent: "amber",
-    roles: ["Super Admin", "Koordinator", "Petugas Registrasi", "Pengawas Instansi (lihat)"],
+    roles: ["Super Admin", "Tim Logistik", "Koordinator", "Pengawas Instansi (lihat)"],
     description:
       "Mengelola data SDM yang bertugas di tiap lokasi dan pencatatan kehadiran harian selama masa persiapan hingga pelaksanaan seleksi.",
     steps: [
       { label: "Klik menu Tenaga Teknis di sidebar" },
       { label: "Klik kartu lokasi untuk membuka daftar personel yang ditugaskan" },
       {
-        label: "Di tab Presensi Harian, pilih tanggal lalu tandai kehadiran tiap personel",
+        label: "Klik Tambah Tenaga Teknis atau ikon pensil, lalu lengkapi data pribadi, pas foto, file KTP, dan ijazah",
+        detail: "Pas foto: JPG/PNG/WEBP · KTP dan ijazah: PDF/JPG/PNG · File KTP hanya terlihat oleh Super Admin, Tim Logistik, dan Koordinator",
+      },
+      {
+        label: "Buka menu Presensi, pilih lokasi, lalu di tab Presensi Harian tandai kehadiran tiap personel",
         detail: "Peran: Koordinator, Tenaga IT, Elektrikal, Tenaga Sarpras, dan Pengawas Instansi",
       },
       { label: "Upload bukti kehadiran berupa foto lembar absensi" },
       { label: "Buka tab Rekap & Unduh untuk rekapitulasi per periode dan unduh CSV" },
     ],
-    tips: ["Kehadiran wajib dicatat setiap hari selama masa persiapan dan pelaksanaan."],
+    tips: [
+      "Kehadiran wajib dicatat setiap hari selama masa persiapan dan pelaksanaan.",
+      "Data personel dikelola Super Admin, Tim Logistik, dan Koordinator; menu Presensi untuk Super Admin dan Koordinator.",
+    ],
     screenshots: [
       {
         src: imgSrc("tenaga teknis", "view-tenaga-teknis.png"),
@@ -441,12 +458,38 @@ const SECTIONS: Section[] = [
     ],
   },
   {
-    id: "laporan",
+    id: "pengeluaran",
     number: 9,
+    title: "Pengeluaran",
+    icon: Wallet,
+    accent: "emerald",
+    roles: ["Super Admin", "Tim Logistik", "Koordinator (lokasinya)"],
+    description:
+      "Mencatat realisasi biaya operasional per titik lokasi beserta bukti/nota, lalu membandingkannya dengan anggaran RAB proyek.",
+    steps: [
+      { label: "Klik menu Pengeluaran di sidebar, atau tautan Pengeluaran operasional di detail titik lokasi" },
+      { label: "Klik Catat pengeluaran, lalu isi tanggal, kategori, uraian, dan jumlah" },
+      { label: "Pilih pemasok bila ada dan unggah bukti/nota, lalu klik Simpan pengeluaran" },
+      { label: "Saring daftar menurut lokasi, kategori, rentang tanggal, atau kata kunci" },
+      {
+        label: "Pantau kartu anggaran, realisasi, dan sisa per kategori",
+        detail: "Anggaran RAB hanya tampil untuk Super Admin dan Tim Logistik",
+      },
+      { label: "Klik Unduh Excel untuk buku pengeluaran dan rekap per kategori" },
+    ],
+    tips: [
+      "Koordinator hanya mencatat dan melihat pengeluaran lokasi penugasannya.",
+      "Titik lokasi yang sudah memiliki catatan pengeluaran tidak dapat dihapus.",
+    ],
+    screenshots: [],
+  },
+  {
+    id: "laporan",
+    number: 10,
     title: "Laporan",
     icon: FileText,
     accent: "cyan",
-    roles: ["Super Admin", "Pengawas Instansi", "Pimpinan", "PPK", "Inspektorat"],
+    roles: ["Super Admin", "Tim Logistik", "Koordinator (lokasinya)", "Pengawas Instansi", "Pimpinan", "PPK", "Inspektorat"],
     description:
       "Rekap menyeluruh progres pekerjaan seluruh titik lokasi, dirancang untuk pemantauan dan evaluasi pimpinan serta pengawas.",
     steps: [
@@ -458,7 +501,7 @@ const SECTIONS: Section[] = [
       },
       { label: "Gunakan filter provinsi atau rentang tanggal untuk memfokuskan data" },
     ],
-    tips: ["Hanya dapat diakses Super Admin dan role pengawasan instansi."],
+    tips: ["Koordinator hanya melihat rekap lokasi penugasannya."],
     screenshots: [
       {
         src: imgSrc("laporan", "view-laporan.png"),
@@ -468,8 +511,89 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: "pengadaan",
+    number: 11,
+    title: "Pengadaan & RAB",
+    icon: Handshake,
+    accent: "indigo",
+    roles: ["Super Admin", "Tim Logistik"],
+    description:
+      "Menyusun penawaran lelang dari instansi: lokasi rencana, alokasi harga vendor per barang, RAB internal per event, hingga aktivasi titik lokasi setelah menang.",
+    steps: [
+      { label: "Buka Pengadaan → Proyek & Penawaran, lalu klik Proyek baru dan isi instansi, tahun anggaran, HPS, dan margin" },
+      {
+        label: "Klik Tambah lokasi untuk setiap titik yang dilelang",
+        detail: "Provinsi, kota, tier kapasitas 100–500 peserta, dan jumlah hari (minimal 5)",
+      },
+      {
+        label: "Alokasikan vendor per barang, atau klik Alokasi otomatis termurah",
+        detail: "Satu barang boleh dipasok beberapa vendor; harga alokasi dapat disesuaikan",
+      },
+      {
+        label: "Lengkapi biaya non-barang lewat Tambah biaya",
+        detail: "Honor tenaga teknis terisi otomatis dari tarif master; transportasi, akomodasi, konsumsi, dan overhead ditambahkan manual",
+      },
+      { label: "Buka RAB internal & realisasi untuk melihat RAB per event, estimasi laba, Unduh Excel, atau cetak" },
+      { label: "Klik Ajukan penawaran untuk mengunci versi; gunakan Revisi penawaran beserta alasannya bila perlu perubahan" },
+      { label: "Setelah hasil lelang MENANG, klik Aktifkan operasional untuk membuat titik lokasi" },
+    ],
+    tips: [
+      "RAB hanya untuk perhitungan internal: tanpa pajak dan tidak menambah nilai penawaran.",
+      "Menu ini hanya tampil untuk akun dengan cakupan seluruh lokasi.",
+    ],
+    screenshots: [],
+  },
+  {
+    id: "vendor",
+    number: 12,
+    title: "Vendor & Perbandingan Harga",
+    icon: Store,
+    accent: "orange",
+    roles: ["Super Admin", "Tim Logistik"],
+    description:
+      "Database vendor rekanan beserta cakupan wilayah dan katalog harga yang menjadi sumber harga alokasi penawaran.",
+    steps: [
+      { label: "Buka Pengadaan → Vendor Rekanan, lalu klik Tambah Vendor" },
+      { label: "Isi identitas vendor, kategori, dan cakupan wilayah provinsi" },
+      {
+        label: "Buka Barang & Harga untuk mengisi jumlah sanggup pasok dan harga tiap barang",
+        detail: "Harga per hari dikali jumlah hari kegiatan; harga per event dipakai apa adanya",
+      },
+      { label: "Buka Pengadaan → Perbandingan Harga untuk melihat harga semua vendor per barang, urut termurah" },
+    ],
+    tips: [
+      "Harga vendor bersifat internal dan tidak dapat dibuka pengawas instansi.",
+      "Koordinator hanya melihat daftar nama vendor saat mencatat pengeluaran.",
+    ],
+    screenshots: [],
+  },
+  {
+    id: "master-data",
+    number: 13,
+    title: "Master Data",
+    icon: Database,
+    accent: "slate",
+    roles: ["Super Admin saja"],
+    description:
+      "Data acuan seluruh modul: wilayah, standar barang sarpras, kebutuhan tenaga teknis per tier kapasitas, dan tarif honor harian.",
+    steps: [
+      { label: "Buka Master Data → Provinsi atau Kabupaten / Kota untuk mengelola wilayah" },
+      { label: "Buka Master Data → Barang Sarpras untuk standar barang dan kuantitas per tier kapasitas" },
+      { label: "Buka Master Data → Tenaga Teknis untuk kebutuhan personel per tier kapasitas" },
+      {
+        label: "Isi Tarif Honor per Hari lalu klik Simpan Tarif",
+        detail: "Tarif disalin ke baris honor saat lokasi rencana dibuat atau disimpan ulang",
+      },
+    ],
+    tips: [
+      "Barang yang dinonaktifkan tidak lagi dipakai lokasi rencana baru.",
+      "Perubahan tarif tidak mengubah proyek yang sudah ada.",
+    ],
+    screenshots: [],
+  },
+  {
     id: "pengguna",
-    number: 10,
+    number: 14,
     title: "Pengguna",
     icon: UserCog,
     accent: "slate",
@@ -485,11 +609,15 @@ const SECTIONS: Section[] = [
         label: "Pilih role yang sesuai — role menentukan menu yang dapat diakses",
         detail: "Pilih dengan teliti karena memengaruhi hak akses pengguna",
       },
-      { label: "Tentukan lokasi penugasan (untuk Koordinator/Tenaga Teknis), lalu simpan" },
+      {
+        label: "Tentukan lokasi penugasan, lalu simpan",
+        detail: "Wajib untuk Koordinator; opsional untuk Tenaga Teknis; role instansi tidak terikat lokasi",
+      },
     ],
     tips: [
       "Pastikan email benar — digunakan sebagai username untuk login.",
       "Pengguna dengan lokasi penugasan hanya melihat data lokasi tersebut.",
+      "Akun Koordinator yang belum ditugaskan ke titik lokasi tidak dapat login.",
     ],
     screenshots: [
       {
@@ -503,6 +631,44 @@ const SECTIONS: Section[] = [
         caption: "Form akun baru: role & lokasi penugasan",
       },
     ],
+  },
+  {
+    id: "akun-notifikasi",
+    number: 15,
+    title: "Notifikasi & Akun",
+    icon: Bell,
+    accent: "amber",
+    roles: ["Semua pengguna"],
+    description:
+      "Peringatan yang perlu ditindaklanjuti serta pengelolaan perangkat yang sedang memakai akun Anda.",
+    steps: [
+      {
+        label: "Buka menu Notifikasi untuk melihat peringatan sesuai peran dan lokasi",
+        detail: "BA menunggu persetujuan, SLA tiket, insiden kritis, keterlambatan instalasi, dan status backup",
+      },
+      { label: "Klik notifikasi untuk membuka halaman terkait; gunakan Tandai dibaca atau Tandai semua dibaca" },
+      { label: "Buka menu Akun & Sesi untuk melihat perangkat yang memiliki akses dan riwayat login terakhir" },
+      { label: "Klik Cabut akses pada perangkat yang tidak dikenal, atau Keluar dari semua perangkat" },
+    ],
+    tips: ["Perubahan password, role, atau lokasi oleh Super Admin otomatis mengeluarkan akun dari semua perangkat."],
+    screenshots: [],
+  },
+  {
+    id: "operasional-sistem",
+    number: 16,
+    title: "Operasional Sistem",
+    icon: Activity,
+    accent: "cyan",
+    roles: ["Super Admin saja"],
+    description:
+      "Memantau kesehatan layanan, ruang penyimpanan, backup harian, uji pemulihan mingguan, dan pemeriksaan berkala.",
+    steps: [
+      { label: "Klik menu Operasional Sistem di sidebar" },
+      { label: "Periksa status layanan dan penyimpanan tersedia" },
+      { label: "Pastikan Backup harian, Uji pemulihan mingguan, dan Pemeriksaan berkala berstatus baik" },
+    ],
+    tips: ["Status bermasalah juga dikirim sebagai notifikasi ke Super Admin."],
+    screenshots: [],
   },
 ];
 

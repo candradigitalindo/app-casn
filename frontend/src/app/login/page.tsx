@@ -34,8 +34,9 @@ export default function LoginPage() {
       login(res.data.user, res.data.tokens.accessToken);
       router.replace("/dashboard");
     } catch (error) {
-      const status = (error as { statusCode?: number }).statusCode;
-      setError(status === 429 ? "Terlalu banyak percobaan login. Tunggu beberapa menit lalu coba kembali." : status === 401 ? "Email atau password salah." : "Layanan login belum dapat dihubungi. Coba kembali.");
+      const { statusCode: status, message } = error as { statusCode?: number; message?: string };
+      // 403: akun valid tetapi belum boleh dipakai, mis. koordinator tanpa titik lokasi.
+      setError(status === 429 ? "Terlalu banyak percobaan login. Tunggu beberapa menit lalu coba kembali." : status === 401 ? "Email atau password salah." : status === 403 && message ? message : "Layanan login belum dapat dihubungi. Coba kembali.");
     } finally {
       setLoading(false);
     }

@@ -86,13 +86,16 @@ export default function LocationsPage() {
 
   // Master data wilayah: dropdown provinsi & kabupaten/kota di form + filter
   const { data: provRes } = useProvinces();
-  const masterProvinces = provRes?.data ?? [];
+  const masterProvinces = useMemo(() => provRes?.data ?? [], [provRes]);
   const selectedProvince = masterProvinces.find((p) => p.name === form.province);
   const { data: regRes } = useRegencies(
     { provinceId: selectedProvince?.id },
     !!selectedProvince
   );
-  const regencyOptions = selectedProvince ? (regRes?.data ?? []) : [];
+  const regencyOptions = useMemo(
+    () => (selectedProvince ? (regRes?.data ?? []) : []),
+    [selectedProvince, regRes]
+  );
 
   const provinceFilterSelectOptions = useMemo<SearchableSelectOption[]>(
     () => [

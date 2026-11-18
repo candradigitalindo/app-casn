@@ -100,7 +100,7 @@ export function usePersonnelSummary() {
   });
 }
 
-export function useUpsertAttendance(locationId: string, date: string) {
+export function useUpsertAttendance() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: UpsertAttendanceDto) => personnelApi.upsertAttendance(data),
@@ -111,7 +111,7 @@ export function useUpsertAttendance(locationId: string, date: string) {
   });
 }
 
-export function useDeleteAttendance(locationId: string, date: string) {
+export function useDeleteAttendance() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => personnelApi.deleteAttendance(id),

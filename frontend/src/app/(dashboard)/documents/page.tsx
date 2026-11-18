@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,6 @@ import {
   ChevronDown, ChevronUp, FileText, Upload, Trash2,
   Download, Search, Loader2, FolderOpen, MapPin, Eye,
 } from "lucide-react";
-import { toast } from "sonner";
 import { useLocations, useDocuments, useCreateDocument, useDeleteDocument, usePermissions } from "@/lib/hooks";
 import { formatDateShort, readFileAsDataUrl } from "@/lib/format";
 import type { Location, DocumentEntry } from "@/types/models";
@@ -290,7 +289,7 @@ function LocationDocumentCard({
 
   const { data, isLoading } = useDocuments(expanded ? location.id : "");
   const deleteMutation = useDeleteDocument(location.id);
-  const { canWrite } = usePermissions();
+  const { canManageField: canWrite } = usePermissions();
 
   const docs = useMemo(() => {
     let list = data?.data ?? [];

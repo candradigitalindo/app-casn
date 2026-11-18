@@ -33,6 +33,7 @@ export class UsersController {
   }
 
   @Get(':id')
+  @Roles(UserRole.SUPER_ADMIN)
   @ApiOperation({ summary: 'Detail pengguna berdasarkan ID' })
   async findOne(@Param('id') id: string) {
     const user = await this.usersService.findOne(id);

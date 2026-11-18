@@ -1,15 +1,24 @@
 import { EventsGateway } from '../events/events.gateway';
 import {
   Injectable,
+  BadRequestException,
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
+import { UserRole } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../database/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { QueryUserDto } from './dto/query-user.dto';
 import { paginate } from '../../common/dto/api-response.dto';
+
+// Koordinator tanpa lokasi akan berlaku untuk semua titik, jadi penugasannya wajib.
+function assertCoordinatorLocation(role: UserRole, locationId?: string | null) {
+  if (role === UserRole.COORDINATOR && !locationId) {
+    throw new BadRequestException('Koordinator Lokasi wajib ditugaskan ke satu titik lokasi');
+  }
+}
 
 const SAFE_SELECT = {
   id: true,
@@ -66,6 +75,7 @@ export class UsersService {
   async create(dto: CreateUserDto) {
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (existing) throw new ConflictException('Email sudah terdaftar');
+    assertCoordinatorLocation(dto.role, dto.locationId);
 
     const hashed = await bcrypt.hash(dto.password, 12);
 
@@ -79,6 +89,7 @@ export class UsersService {
 
   async update(id: string, dto: UpdateUserDto) {
     const existing = await this.findOne(id);
+    assertCoordinatorLocation(dto.role ?? existing.role, dto.locationId === undefined ? existing.locationId : dto.locationId);
 
     const { password, ...rest } = dto;
     const data: Record<string, any> = { ...rest };
@@ -107,9 +118,10 @@ export class UsersService {
   async toggleActive(id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { isActive: true },
+      select: { isActive: true, role: true, locationId: true },
     });
     if (!user) throw new NotFoundException('User tidak ditemukan');
+    if (!user.isActive) assertCoordinatorLocation(user.role, user.locationId);
 
     const updated = await this.prisma.user.update({
       where: { id },

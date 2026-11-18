@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { UserRole } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../database/prisma.service';
 import { LoginDto } from './dto/login.dto';
@@ -33,6 +34,12 @@ export class AuthService {
     if (!passwordMatch) {
       await this.recordLogin(dto.email, false, metadata, user.id);
       throw new UnauthorizedException('Email atau password salah');
+    }
+
+    // Akun koordinator lama tanpa lokasi tidak boleh berlaku untuk semua titik.
+    if (user.role === UserRole.COORDINATOR && !user.locationId) {
+      await this.recordLogin(dto.email, false, metadata, user.id);
+      throw new ForbiddenException('Akun Koordinator Lokasi belum ditugaskan ke titik lokasi. Hubungi Super Admin.');
     }
 
     const updatedUser = await this.prisma.user.update({

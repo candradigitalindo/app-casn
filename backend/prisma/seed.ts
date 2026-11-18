@@ -18,7 +18,6 @@ async function main() {
     { email: 'it@nbp.co.id',        name: 'Tenaga Teknis IT',       role: UserRole.TECHNICAL_IT,        instansi: 'Andalan Teknologi' },
     { email: 'listrik@nbp.co.id',   name: 'Teknisi Elektrikal',     role: UserRole.TECHNICAL_ELECTRICAL,instansi: 'Andalan Teknologi' },
     { email: 'sarpras@nbp.co.id',   name: 'Teknisi Sarpras',        role: UserRole.TECHNICAL_SARPRAS,   instansi: 'Andalan Teknologi' },
-    { email: 'registrasi@nbp.co.id',name: 'Petugas Registrasi',     role: UserRole.REGISTRAR,           instansi: 'Instansi Daerah' },
     { email: 'pengawas@nbp.co.id',  name: 'Pengawas',               role: UserRole.SUPERVISOR,          instansi: 'Instansi Daerah' },
     { email: 'pimpinan@nbp.co.id',  name: 'Pimpinan Instansi',           role: UserRole.PIMPINAN,            instansi: 'Instansi Pusat' },
     { email: 'ppk@nbp.co.id',       name: 'PPK',                    role: UserRole.PPK,                 instansi: 'Instansi Pusat' },
@@ -67,6 +66,11 @@ async function main() {
         endDate: new Date('2026-09-30T00:00:00Z'),
       },
     });
+  }
+  // Koordinator wajib terikat satu titik lokasi.
+  if (koordinator && !koordinator.locationId) {
+    const first = await prisma.location.findUniqueOrThrow({ where: { code: locations[0].code } });
+    await prisma.user.update({ where: { id: koordinator.id }, data: { locationId: first.id } });
   }
   console.log(`✅ ${locations.length} lokasi demo dibuat`);
 

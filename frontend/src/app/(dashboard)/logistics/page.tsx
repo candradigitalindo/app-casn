@@ -611,7 +611,7 @@ export default function LogisticsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [advanceTarget, setAdvanceTarget] = useState<LogisticsShipment | null>(null);
   const [editTarget, setEditTarget] = useState<LogisticsShipment | null>(null);
-  const { canWrite, canManageShipments } = usePermissions();
+  const { canManageField: canWrite, canManageShipments } = usePermissions();
 
   const debounced = useDebouncedSearch(search);
   const [page, setPage] = useListPage(`${debounced}:${statusFilter}:${provinceFilter}`);
@@ -619,11 +619,14 @@ export default function LogisticsPage() {
   const { data: locationsResponse } = useLocations({}, createOpen);
   const { data: inventoryResponse } = useInventoryItems();
   const { data: provRes } = useProvinces();
-  const masterProvinces = provRes?.data ?? [];
+  const masterProvinces = useMemo(() => provRes?.data ?? [], [provRes]);
 
-  const allShipments: LogisticsShipment[] = overview.data?.data.flatMap((loc) => loc.shipments) ?? [];
+  const allShipments: LogisticsShipment[] = useMemo(
+    () => overview.data?.data.flatMap((loc) => loc.shipments) ?? [],
+    [overview.data]
+  );
   const allLocations: Location[] = locationsResponse?.data ?? [];
-  const inventoryItems: InventoryItem[] = inventoryResponse?.data ?? [];
+  const inventoryItems: InventoryItem[] = useMemo(() => inventoryResponse?.data ?? [], [inventoryResponse]);
 
   const itemNames = useMemo(
     () => Object.fromEntries(inventoryItems.map((i) => [i.id, i.name])),
@@ -732,7 +735,6 @@ export default function LogisticsPage() {
               items={items}
               onAdvance={canWrite ? setAdvanceTarget : undefined}
               onEdit={canWrite ? setEditTarget : undefined}
-              canWrite={canWrite}
               canManage={canManageShipments}
               itemNames={itemNames}
             />
@@ -772,7 +774,7 @@ export default function LogisticsPage() {
 // Kartu per titik lokasi
 // ─────────────────────────────────────────────────────────────
 function LocationLogisticsCard({
-  location, shipments, overallStatus, progress, items, onAdvance, onEdit, canWrite, canManage, itemNames,
+  location, shipments, overallStatus, progress, items, onAdvance, onEdit, canManage, itemNames,
 }: {
   location: Location;
   shipments: LogisticsShipment[];
@@ -781,7 +783,6 @@ function LocationLogisticsCard({
   items: ReturnType<typeof aggregateItems>;
   onAdvance?: (s: LogisticsShipment) => void;
   onEdit?: (s: LogisticsShipment) => void;
-  canWrite: boolean;
   // Buat/hapus pengiriman: hanya Super Admin & Tim Logistik (selaras backend)
   canManage: boolean;
   itemNames: Record<string, string>;

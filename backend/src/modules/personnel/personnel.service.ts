@@ -10,12 +10,13 @@ export class PersonnelService {
   // Daftar tenaga teknis. Tanpa filter = seluruh master (untuk halaman
   // Data Tenaga Teknis); dengan locationId = personel di tilok tsb.
   // (dipakai halaman Presensi); unassigned=true = belum ditugaskan.
+  // Scan KTP hanya disertakan untuk pengelola lapangan.
   async findAll(query: {
     locationId?: string;
     search?: string;
     role?: string;
     unassigned?: boolean;
-  }) {
+  }, includeKtp = false) {
     const { locationId, search, role, unassigned } = query;
     const data = await this.prisma.personnel.findMany({
       where: {
@@ -32,6 +33,7 @@ export class PersonnelService {
           : {}),
       },
       orderBy: [{ role: 'asc' }, { name: 'asc' }],
+      omit: includeKtp ? undefined : { ktpFileUrl: true, ktpFileName: true },
       include: {
         attendances: { orderBy: { date: 'desc' }, take: 30 },
         location: { select: { id: true, code: true, name: true } },

@@ -43,7 +43,6 @@ import {
   useUpdateCapacity,
   usePermissions,
 } from "@/lib/hooks";
-import { useAuthStore } from "@/lib/stores/auth";
 import { apiClient } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -55,7 +54,7 @@ import {
   StagePhotoCategory, StagePhotoCategoryLabels, StagePhotoCategoryColors,
   BeritaAcaraType, BeritaAcaraTypeLabels, StageBeritaAcaraTypes,
   ItemOwnership, ItemOwnershipLabels, ItemCondition, ItemConditionLabels,
-  LocationStatusLabels, UserRoleLabels, BeritaAcaraStatus, BeritaAcaraStatusLabels,
+  LocationStatusLabels, BeritaAcaraStatus, BeritaAcaraStatusLabels,
 } from "@/types/enums";
 
 // Selaras dengan tier standar instansi penyelenggara (100–500 peserta/sesi) — backend membulatkan
@@ -114,8 +113,7 @@ export default function LocationDetailPage() {
 function LocationDetail() {
   const searchParams = useSearchParams();
   const locationId = searchParams.get("id") ?? "";
-  const user = useAuthStore((s) => s.user);
-  const { canWrite, canUpdateLocation } = usePermissions();
+  const { canManageField: canWrite, canUpdateLocation, canManageExpenses } = usePermissions();
 
   const { data: locResponse, isLoading: locLoading } = useLocationDetail(locationId);
   const { data: stagesResponse, isLoading: stagesLoading } = useLocationStages(locationId);
@@ -170,6 +168,11 @@ function LocationDetail() {
             <div className="flex items-center gap-4 mt-1 text-sm text-muted-foreground flex-wrap">
               <span className="font-mono">{location.code}</span>
               <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{location.city}, {location.province}</span>
+              {canManageExpenses && (
+                <Link href={`/expenses?locationId=${locationId}`} className="text-primary hover:underline">
+                  Pengeluaran operasional →
+                </Link>
+              )}
             </div>
           </div>
           <CapacitySelector locationId={locationId} currentCapacity={location.capacity} canWrite={canUpdateLocation} />
@@ -226,8 +229,6 @@ function LocationDetail() {
             locationId={locationId}
             locationName={location.name}
             beritaAcara={beritaAcaraAll}
-            currentUserName={user?.name ?? "Petugas"}
-            currentUserRole={user ? UserRoleLabels[user.role] : "Petugas"}
             canWrite={canWrite}
           />
         );
@@ -303,14 +304,12 @@ function CapacitySelector({ locationId, currentCapacity, canWrite }: { locationI
 // PANEL DETAIL SATU TAHAP
 // ============================================================
 function StagePanel({
-  stage, locationId, locationName, beritaAcara, currentUserName, currentUserRole, canWrite,
+  stage, locationId, locationName, beritaAcara, canWrite,
 }: {
   stage: LocationStage;
   locationId: string;
   locationName: string;
   beritaAcara: BeritaAcara[];
-  currentUserName: string;
-  currentUserRole: string;
   canWrite: boolean;
 }) {
   const updateStage = useUpdateStage(locationId);

@@ -4,19 +4,30 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, ProjectStatus, StagePhase } from '@prisma/client';
+import { CostCategory, Prisma, ProjectStatus, StagePhase } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { EventsGateway } from '../events/events.gateway';
 import { paginate } from '../../common/dto/api-response.dto';
 import {
   AllocationInputDto,
+  CostLineDto,
   CreateProjectDto,
   ProjectLocationDto,
   QueryProjectDto,
+  UpdateCostLineDto,
   UpdateProjectDto,
   UpdateProjectLocationDto,
 } from './projects.dto';
-import { allocationCost, capacityTier, sellingPrice } from './project-cost';
+import {
+  COST_CATEGORIES,
+  COST_CATEGORY_LABELS,
+  PERSONNEL_FIELDS,
+  allocationCost,
+  capacityTier,
+  locationBudget,
+  perEventPrice,
+  sellingPrice,
+} from './project-cost';
 
 const INCLUDE = {
   createdBy: { select: { id: true, name: true } },
@@ -28,6 +39,9 @@ const INCLUDE = {
       costTotal: true,
       sellTotal: true,
       createdAt: true,
+      revisionReason: true,
+      revisedAt: true,
+      revisedBy: { select: { id: true, name: true } },
     },
     orderBy: { version: 'desc' as const },
   },
@@ -50,6 +64,13 @@ const INCLUDE = {
             orderBy: { vendor: { code: 'asc' as const } },
           },
         },
+      },
+      costLines: {
+        orderBy: [
+          { category: 'asc' },
+          { personnelRole: { sort: 'asc', nulls: 'last' } },
+          { createdAt: 'asc' },
+        ] as Prisma.ProjectCostLineOrderByWithRelationInput[],
       },
     },
   },
@@ -243,6 +264,12 @@ export class ProjectsService {
             },
           });
         }
+        // Kebutuhan mengikuti master aktif. Barang yang sudah dinonaktifkan tidak
+        // punya penawaran vendor, jadi dihapus bersama alokasinya.
+        await tx.projectRequirement.deleteMany({
+          where: { projectLocationId: loc.id, masterItem: { isActive: false } },
+        });
+        await this.syncPersonnelLines(tx, loc);
         await tx.project.update({
           where: { id },
           data: { status: 'PENYUSUNAN_PENAWARAN' },
@@ -260,6 +287,98 @@ export class ProjectsService {
       if (!p.locations.some((loc) => loc.id === locationId))
         throw new NotFoundException('Lokasi rencana tidak ditemukan');
       await tx.projectLocation.delete({ where: { id: locationId } });
+    });
+    this.changed(id);
+    return this.get(id);
+  }
+
+  // Baris honor tenaga teknis otomatis: jumlah orang mengikuti master per tier
+  // kapasitas; tarif diambil dari master saat baris dibuat dan boleh disesuaikan.
+  private async syncPersonnelLines(
+    tx: Prisma.TransactionClient,
+    loc: { id: string; capacity: number },
+  ) {
+    const requirement = await tx.masterPersonnelRequirement.findUnique({
+      where: { capacity: capacityTier(loc.capacity) },
+    });
+    const rates = await tx.personnelRate.findMany();
+    for (const [role, field, label] of PERSONNEL_FIELDS) {
+      const qty = requirement?.[field] ?? 0;
+      if (!qty) {
+        await tx.projectCostLine.deleteMany({
+          where: { projectLocationId: loc.id, personnelRole: role },
+        });
+        continue;
+      }
+      await tx.projectCostLine.upsert({
+        where: {
+          projectLocationId_personnelRole: {
+            projectLocationId: loc.id,
+            personnelRole: role,
+          },
+        },
+        create: {
+          projectLocationId: loc.id,
+          category: 'TENAGA_TEKNIS',
+          personnelRole: role,
+          description: `Honor ${label}`,
+          qty,
+          unit: 'orang',
+          unitPrice: rates.find((rate) => rate.role === role)?.dailyRate ?? 0,
+          priceUnit: 'PER_HARI',
+        },
+        update: { qty },
+      });
+    }
+  }
+
+  private costLine(project: DetailedProject, costId: string) {
+    for (const location of project.locations) {
+      const line = location.costLines.find((item) => item.id === costId);
+      if (line) return line;
+    }
+    throw new NotFoundException('Baris biaya tidak ditemukan');
+  }
+  async addCost(id: string, locationId: string, dto: CostLineDto) {
+    await this.prisma.$transaction(async (tx) => {
+      const p = await this.lock(tx, id);
+      this.editable(p);
+      if (!p.locations.some((loc) => loc.id === locationId))
+        throw new NotFoundException('Lokasi rencana tidak ditemukan');
+      await tx.projectCostLine.create({
+        data: { ...dto, projectLocationId: locationId },
+      });
+    });
+    this.changed(id);
+    return this.get(id);
+  }
+  async updateCost(id: string, costId: string, dto: UpdateCostLineDto) {
+    await this.prisma.$transaction(async (tx) => {
+      const p = await this.lock(tx, id);
+      this.editable(p);
+      const line = this.costLine(p, costId);
+      if (
+        line.personnelRole &&
+        ((dto.qty !== undefined && dto.qty !== line.qty) ||
+          (dto.category !== undefined && dto.category !== line.category))
+      )
+        throw new BadRequestException(
+          'Jumlah dan kategori tenaga teknis otomatis mengikuti master per tier kapasitas',
+        );
+      await tx.projectCostLine.update({ where: { id: costId }, data: dto });
+    });
+    this.changed(id);
+    return this.get(id);
+  }
+  async removeCost(id: string, costId: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const p = await this.lock(tx, id);
+      this.editable(p);
+      if (this.costLine(p, costId).personnelRole)
+        throw new BadRequestException(
+          'Baris tenaga teknis otomatis tidak dapat dihapus. Ubah tarifnya menjadi 0 bila tidak dipakai.',
+        );
+      await tx.projectCostLine.delete({ where: { id: costId } });
     });
     this.changed(id);
     return this.get(id);
@@ -443,6 +562,7 @@ export class ProjectsService {
           (loc) => !locationId || loc.id === locationId,
         )) {
           for (const req of loc.requirements) {
+            if (!req.masterItem.isActive) continue;
             let remaining =
               req.qty -
               req.allocations.reduce((n, allocation) => n + allocation.qty, 0);
@@ -535,6 +655,10 @@ export class ProjectsService {
             'Tambahkan minimal satu lokasi rencana',
           );
         const view = this.view(p);
+        if (view.summary.inactiveLines)
+          throw new BadRequestException(
+            `Barang ${view.summary.inactiveItems.join(', ')} sudah dinonaktifkan di master barang. Simpan ulang lokasi rencana untuk memperbarui kebutuhan.`,
+          );
         if (view.summary.missingLines)
           throw new BadRequestException(
             `${view.summary.missingLines} item belum memiliki alokasi lengkap`,
@@ -559,7 +683,7 @@ export class ProjectsService {
               );
               if (!offer)
                 throw new ConflictException(
-                  `Pemasok ${allocation.vendor.name} untuk ${req.name} tidak lagi tersedia di wilayah tersebut`,
+                  `Pemasok ${allocation.vendor.name} untuk ${req.name} tidak lagi tersedia: vendor nonaktif, kategori atau katalognya berubah, atau tidak melayani provinsi lokasi. Atur ulang alokasi barang tersebut.`,
                 );
               const key = `${offer.vendorId}:${req.masterItemId}`;
               const total = (usage.get(key) ?? 0) + allocation.qty;
@@ -596,8 +720,9 @@ export class ProjectsService {
     return this.get(id);
   }
 
-  async revise(id: string, reason: string) {
-    if (reason.trim().length < 5)
+  async revise(id: string, reason: string, userId: string) {
+    const revisionReason = reason.trim();
+    if (revisionReason.length < 5)
       throw new BadRequestException('Isi alasan revisi minimal lima karakter');
     await this.prisma.$transaction(async (tx) => {
       const p = await this.lock(tx, id);
@@ -605,6 +730,12 @@ export class ProjectsService {
         throw new ConflictException(
           'Hanya penawaran diajukan yang dapat direvisi',
         );
+      // Alasan melekat pada versi yang direvisi agar tampil di riwayat penawaran.
+      if (p.proposals[0])
+        await tx.projectProposal.update({
+          where: { id: p.proposals[0].id },
+          data: { revisionReason, revisedAt: new Date(), revisedById: userId },
+        });
       await tx.project.update({
         where: { id },
         data: { status: 'PENYUSUNAN_PENAWARAN' },
@@ -749,10 +880,211 @@ export class ProjectsService {
     return proposal;
   }
 
+  // RAB internal: setiap harga dinyatakan per event (harga harian × jumlah hari).
+  async rab(id: string) {
+    const view = this.view(await this.load(id));
+    const rupiah = (value: Prisma.Decimal.Value) =>
+      `Rp${new Prisma.Decimal(value).toNumber().toLocaleString('id-ID', { maximumFractionDigits: 2 })}`;
+    const locations = view.locations.map((location) => {
+      const basis = (price: Prisma.Decimal.Value, unit: string) =>
+        unit === 'PER_HARI'
+          ? `${rupiah(price)}/hari × ${location.days} hari`
+          : 'Per event';
+      const costLines = (match: (category: CostCategory) => boolean) =>
+        location.costLines
+          .filter((line) => match(line.category))
+          .map((line) => ({
+            description: line.description,
+            detail: [COST_CATEGORY_LABELS[line.category], line.notes]
+              .filter(Boolean)
+              .join(' · '),
+            qty: line.qty,
+            unit: line.unit,
+            basis: basis(line.unitPrice, line.priceUnit),
+            perEventPrice: line.perEventPrice,
+            subtotal: line.subtotal,
+            missing: false,
+          }));
+      const sarpras = location.requirements.flatMap((req) => [
+        ...req.allocations.map((allocation) => ({
+          description: req.name,
+          detail: allocation.vendor.name,
+          qty: allocation.qty,
+          unit: req.unit,
+          basis: basis(allocation.unitPrice, allocation.priceUnit),
+          perEventPrice: perEventPrice(
+            allocation.unitPrice,
+            allocation.priceUnit,
+            location.days,
+          ).toFixed(2),
+          subtotal: allocation.subtotal,
+          missing: false,
+        })),
+        ...(req.missingQty
+          ? [
+              {
+                description: req.name,
+                detail: 'Belum dialokasikan',
+                qty: req.missingQty,
+                unit: req.unit,
+                basis: '-',
+                perEventPrice: '0.00',
+                subtotal: '0.00',
+                missing: true,
+              },
+            ]
+          : []),
+      ]);
+      const sections = [
+        {
+          key: 'SARPRAS',
+          title: 'Sewa sarpras',
+          lines: [...sarpras, ...costLines((c) => c === 'SEWA_SARPRAS')],
+        },
+        {
+          key: 'TENAGA_TEKNIS',
+          title: 'Tenaga teknis',
+          lines: costLines((c) => c === 'TENAGA_TEKNIS'),
+        },
+        {
+          key: 'OPERASIONAL',
+          title: 'Operasional & lain-lain',
+          lines: costLines(
+            (c) => c !== 'SEWA_SARPRAS' && c !== 'TENAGA_TEKNIS',
+          ),
+        },
+      ].map((section) => ({
+        ...section,
+        total: section.lines
+          .reduce((sum, line) => sum.plus(line.subtotal), new Prisma.Decimal(0))
+          .toFixed(2),
+      }));
+      return {
+        id: location.id,
+        name: location.name,
+        city: location.city,
+        province: location.province.name,
+        capacity: location.capacity,
+        days: location.days,
+        locationId: location.locationId,
+        sections,
+        rabTotal: location.rabTotal,
+        sellTotal: location.sellTotal,
+        netProfit: location.netProfit,
+      };
+    });
+    const sectionTotal = (key: string) =>
+      locations
+        .reduce(
+          (sum, location) =>
+            sum.plus(location.sections.find((s) => s.key === key)!.total),
+          new Prisma.Decimal(0),
+        )
+        .toFixed(2);
+    const sell = new Prisma.Decimal(view.summary.sellTotal);
+    return {
+      project: {
+        id: view.id,
+        code: view.code,
+        name: view.name,
+        agencyName: view.agencyName,
+        fiscalYear: view.fiscalYear,
+        status: view.status,
+        hpsAmount: view.hpsAmount,
+      },
+      locations,
+      summary: {
+        sarprasTotal: sectionTotal('SARPRAS'),
+        personnelTotal: sectionTotal('TENAGA_TEKNIS'),
+        operationalTotal: sectionTotal('OPERASIONAL'),
+        rabTotal: view.summary.rabTotal,
+        sellTotal: view.summary.sellTotal,
+        netProfit: view.summary.netProfit,
+        marginPct: sell.isZero()
+          ? null
+          : new Prisma.Decimal(view.summary.netProfit)
+              .div(sell)
+              .mul(100)
+              .toFixed(2),
+        missingLines: view.summary.missingLines,
+      },
+    };
+  }
+
+  // Anggaran RAB dibandingkan pengeluaran yang dicatat di lokasi operasional hasil aktivasi.
+  async realization(id: string) {
+    const project = await this.load(id);
+    const linked = project.locations.flatMap((loc) =>
+      loc.locationId ? [loc.locationId] : [],
+    );
+    const spent = linked.length
+      ? await this.prisma.locationExpense.groupBy({
+          by: ['locationId', 'category'],
+          where: { locationId: { in: linked } },
+          _sum: { amount: true },
+        })
+      : [];
+    const zero = () => new Prisma.Decimal(0);
+    const totals = Object.fromEntries(
+      COST_CATEGORIES.map((category) => [category, { budget: zero(), actual: zero() }]),
+    ) as Record<CostCategory, { budget: Prisma.Decimal; actual: Prisma.Decimal }>;
+    const row = (category: CostCategory, budget: Prisma.Decimal, actual: Prisma.Decimal) => ({
+      category,
+      label: COST_CATEGORY_LABELS[category],
+      budget: budget.toFixed(2),
+      actual: actual.toFixed(2),
+      variance: budget.minus(actual).toFixed(2),
+    });
+    const locations = project.locations.map((loc) => {
+      const budget = locationBudget(loc);
+      let budgetTotal = zero(),
+        actualTotal = zero();
+      const categories = COST_CATEGORIES.flatMap((category) => {
+        const actual = new Prisma.Decimal(
+          spent.find(
+            (item) =>
+              item.locationId === loc.locationId && item.category === category,
+          )?._sum.amount ?? 0,
+        );
+        budgetTotal = budgetTotal.plus(budget[category]);
+        actualTotal = actualTotal.plus(actual);
+        totals[category].budget = totals[category].budget.plus(budget[category]);
+        totals[category].actual = totals[category].actual.plus(actual);
+        return budget[category].isZero() && actual.isZero()
+          ? []
+          : [row(category, budget[category], actual)];
+      });
+      return {
+        projectLocationId: loc.id,
+        name: loc.name,
+        locationId: loc.locationId,
+        categories,
+        budgetTotal: budgetTotal.toFixed(2),
+        actualTotal: actualTotal.toFixed(2),
+        variance: budgetTotal.minus(actualTotal).toFixed(2),
+      };
+    });
+    const budgetTotal = COST_CATEGORIES.reduce((sum, c) => sum.plus(totals[c].budget), zero());
+    const actualTotal = COST_CATEGORIES.reduce((sum, c) => sum.plus(totals[c].actual), zero());
+    return {
+      activated: linked.length > 0,
+      locations,
+      categories: COST_CATEGORIES.filter(
+        (c) => !totals[c].budget.isZero() || !totals[c].actual.isZero(),
+      ).map((c) => row(c, totals[c].budget, totals[c].actual)),
+      budgetTotal: budgetTotal.toFixed(2),
+      actualTotal: actualTotal.toFixed(2),
+      variance: budgetTotal.minus(actualTotal).toFixed(2),
+    };
+  }
+
   private view(project: DetailedProject) {
     let costTotal = new Prisma.Decimal(0),
       sellTotal = new Prisma.Decimal(0),
-      missingLines = 0;
+      extraTotal = new Prisma.Decimal(0),
+      missingLines = 0,
+      inactiveLines = 0;
+    const inactiveItems = new Set<string>();
     const locations = project.locations.map((location) => {
       let locationCost = new Prisma.Decimal(0),
         locationSell = new Prisma.Decimal(0);
@@ -776,7 +1108,15 @@ export class ProjectsService {
           0,
         );
         const missingQty = Math.max(0, requirement.qty - allocatedQty);
-        if (missingQty) missingLines++;
+        // Master nonaktif tidak bisa dialokasikan; baris ini menunggu lokasi
+        // disimpan ulang, bukan alokasi tambahan.
+        if (
+          !requirement.masterItem.isActive &&
+          (requirement.qty > 0 || requirement.allocations.length > 0)
+        ) {
+          inactiveLines++;
+          inactiveItems.add(requirement.name);
+        } else if (missingQty) missingLines++;
         locationCost = locationCost.plus(cost);
         locationSell = locationSell.plus(sell);
         return {
@@ -797,15 +1137,41 @@ export class ProjectsService {
           })),
         };
       });
+      // Biaya tenaga teknis & operasional masuk RAB internal, bukan harga penawaran.
+      const costLines = location.costLines.map((line) => ({
+        ...line,
+        perEventPrice: perEventPrice(
+          line.unitPrice,
+          line.priceUnit,
+          location.days,
+        ).toFixed(2),
+        subtotal: allocationCost(
+          line.qty,
+          line.unitPrice,
+          line.priceUnit,
+          location.days,
+        ).toFixed(2),
+      }));
+      const extra = costLines.reduce(
+        (sum, line) => sum.plus(line.subtotal),
+        new Prisma.Decimal(0),
+      );
+      const rab = locationCost.plus(extra);
       costTotal = costTotal.plus(locationCost);
       sellTotal = sellTotal.plus(locationSell);
+      extraTotal = extraTotal.plus(extra);
       return {
         ...location,
         requirements,
+        costLines,
         costTotal: locationCost.toFixed(2),
         sellTotal: locationSell.toFixed(2),
+        extraTotal: extra.toFixed(2),
+        rabTotal: rab.toFixed(2),
+        netProfit: locationSell.minus(rab).toFixed(2),
       };
     });
+    const rabTotal = costTotal.plus(extraTotal);
     return {
       ...project,
       locations,
@@ -813,7 +1179,12 @@ export class ProjectsService {
         costTotal: costTotal.toFixed(2),
         sellTotal: sellTotal.toFixed(2),
         profit: sellTotal.minus(costTotal).toFixed(2),
+        extraTotal: extraTotal.toFixed(2),
+        rabTotal: rabTotal.toFixed(2),
+        netProfit: sellTotal.minus(rabTotal).toFixed(2),
         missingLines,
+        inactiveLines,
+        inactiveItems: [...inactiveItems],
         overHps: project.hpsAmount !== null && sellTotal.gt(project.hpsAmount),
       },
     };

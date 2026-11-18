@@ -13,7 +13,7 @@ export class LocationScopeGuard implements CanActivate {
     if (!locationId) return true;
 
     const [, , module, ...path] = req.path.split('/').filter(Boolean);
-    if (!['locations', 'stages', 'installations', 'incidents', 'logistics', 'documents', 'berita-acara', 'personnel', 'reports'].includes(module)) return true;
+    if (!['locations', 'stages', 'installations', 'incidents', 'logistics', 'documents', 'berita-acara', 'personnel', 'reports', 'expenses'].includes(module)) return true;
 
     const assertLocation = (value: unknown) => {
       if (value !== undefined && value !== locationId) {
@@ -47,6 +47,8 @@ export class LocationScopeGuard implements CanActivate {
       record = await this.prisma.locationDocument.findUnique({ where: { id }, select: { locationId: true } });
     } else if (module === 'berita-acara' && id) {
       record = await this.prisma.beritaAcara.findUnique({ where: { id }, select: { locationId: true } });
+    } else if (module === 'expenses' && id) {
+      record = await this.prisma.locationExpense.findUnique({ where: { id }, select: { locationId: true } });
     } else if (module === 'personnel' && id) {
       record = path[0] === 'attendance'
         ? await this.prisma.personnelAttendance.findUnique({ where: { id }, select: { locationId: true } })

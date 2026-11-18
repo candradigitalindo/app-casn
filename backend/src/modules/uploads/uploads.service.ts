@@ -120,7 +120,7 @@ export class UploadsService {
       this.prisma.beritaAcara.count({ where: { locationId, fileUrl: url } }),
       this.prisma.stagePhoto.count({ where: { url, stage: { locationId } } }),
       this.prisma.personnel.count({
-        where: { locationId, diplomaFileUrl: url },
+        where: { locationId, OR: [{ diplomaFileUrl: url }, { photoUrl: url }, { ktpFileUrl: url }] },
       }),
       this.prisma.personnelAttendance.count({
         where: { locationId, fileUrl: url },
@@ -133,6 +133,9 @@ export class UploadsService {
       }),
       this.prisma.installationProgress.count({
         where: { locationId, photos: { array_contains: [{ url }] } },
+      }),
+      this.prisma.locationExpense.count({
+        where: { locationId, receiptUrl: url },
       }),
     ]);
     if (!references.some(Boolean))

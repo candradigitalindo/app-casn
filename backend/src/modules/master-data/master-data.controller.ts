@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Put, Delete, Body, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { MasterDataService } from './master-data.service';
@@ -11,6 +11,7 @@ import {
   UpdateMasterItemDto,
   CreatePersonnelRequirementDto,
   UpdatePersonnelRequirementDto,
+  SetPersonnelRatesDto,
 } from './master-data.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ok } from '../../common/dto/api-response.dto';
@@ -162,5 +163,23 @@ export class MasterDataController {
   async removePersonnelRequirement(@Param('id') id: string) {
     await this.service.removePersonnelRequirement(id);
     return ok(null, 'Kebutuhan tenaga teknis berhasil dihapus');
+  }
+
+  // Tarif honor bersifat internal: dibaca tim pengadaan, diubah Super Admin.
+  @Get('personnel-rates')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.LOGISTICS)
+  @ApiOperation({ summary: 'Tarif honor harian tenaga teknis untuk RAB' })
+  async findPersonnelRates() {
+    return ok(await this.service.findPersonnelRates());
+  }
+
+  @Put('personnel-rates')
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'Simpan tarif honor harian tenaga teknis' })
+  async setPersonnelRates(@Body() dto: SetPersonnelRatesDto) {
+    return ok(
+      await this.service.setPersonnelRates(dto),
+      'Tarif tenaga teknis berhasil disimpan',
+    );
   }
 }
