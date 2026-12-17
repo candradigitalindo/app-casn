@@ -36,7 +36,10 @@ export class AuditInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest();
     const { method, url, user, ip, headers } = request;
 
-    if (!user || !WRITE_METHODS.includes(method)) return next.handle();
+    const userId = user?.id ?? user?.sub;
+    if (!userId || !WRITE_METHODS.includes(method) || url.startsWith('/api/v1/auth/refresh')) {
+      return next.handle();
+    }
 
     return next.handle().pipe(
       tap(async () => {
@@ -55,7 +58,7 @@ export class AuditInterceptor implements NestInterceptor {
 
         await this.prisma.auditLog.create({
           data: {
-            userId: user.id,
+            userId,
             action: method,
             entityType,
             entityId: entityId || 'N/A',

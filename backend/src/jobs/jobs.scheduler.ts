@@ -16,8 +16,16 @@ export class JobsScheduler implements OnApplicationBootstrap {
       await this.slaQueue.removeRepeatableByKey(job.key);
     }
 
-    // Schedule SLA check every 60 seconds
-    await this.slaQueue.add('check-overdue', {}, { repeat: { every: 60_000 } });
+    // Schedule SLA check every 60 seconds with bounded job retention
+    await this.slaQueue.add(
+      'check-overdue',
+      {},
+      {
+        repeat: { every: 60_000 },
+        removeOnComplete: { count: 100, age: 86_400 },
+        removeOnFail: { count: 100, age: 7 * 86_400 },
+      },
+    );
     this.logger.log('SLA monitor job scheduled (every 60s)');
   }
 }

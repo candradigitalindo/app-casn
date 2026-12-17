@@ -14,6 +14,10 @@ import { JobsScheduler } from './jobs.scheduler';
           host: config.get<string>('redis.host'),
           port: config.get<number>('redis.port'),
         },
+        defaultJobOptions: {
+          removeOnComplete: { count: 100, age: 86_400 },
+          removeOnFail: { count: 100, age: 7 * 86_400 },
+        },
       }),
       inject: [ConfigService],
     }),
