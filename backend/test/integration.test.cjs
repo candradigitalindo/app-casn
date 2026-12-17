@@ -433,7 +433,7 @@ test('integrasi API pada database PostgreSQL dan Redis khusus pengujian', {
       for (const [method, path] of [['POST', '/documents'], ['DELETE', `/berita-acara/${unknown}`], ['POST', '/personnel'], ['POST', '/personnel/attendance'], ['PATCH', `/stages/${unknown}`]]) {
         assert.equal((await request(path, { token: tokenTech, method, body: {} })).status, 403, `${method} ${path}`);
       }
-      assert.equal((await request('/installations/progress', { token: tokenTech, method: 'POST', body: {} })).status, 400);
+      assert.equal((await request(`/locations/${locA.id}/items/${unknown}`, { token: tokenTech, method: 'PATCH', body: { installationPct: 200 } })).status, 400);
       assert.equal((await request(ticketPath, { token: tokenScoped, method: 'DELETE' })).status, 200);
       // Harga vendor khusus tim pengadaan; koordinator tetap dapat memilih pemasok.
       assert.equal((await request('/vendors', { token: tokenScoped })).status, 200);

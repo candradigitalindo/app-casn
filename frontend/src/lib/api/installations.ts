@@ -14,6 +14,8 @@ export interface InstallationSummary {
 // API Service
 export const installationsApi = {
   // Get installation summary by province
-  getInstallationSummary: (): Promise<ApiResponse<InstallationSummary[]>> =>
-    apiClient.get('/api/v1/installations/summary'),
+  getInstallationSummary: (locationId?: string | null): Promise<ApiResponse<InstallationSummary[]>> =>
+    apiClient.get('/api/v1/installations/summary', {
+      params: locationId ? { locationId } : undefined,
+    }),
 };

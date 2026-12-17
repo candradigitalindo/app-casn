@@ -12,6 +12,31 @@ class ManifestItemDto {
   @IsString()
   itemId: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  locationItemId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  itemName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  unit?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  vendorId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  vendorName?: string;
+
   @ApiProperty()
   @IsInt()
   @Min(1)

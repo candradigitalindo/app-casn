@@ -1,82 +1,15 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { ok } from '../../common/dto/api-response.dto';
-import { UpdateProgressDto, PhotoEvidenceDto } from './installations.dto';
-import { EventsGateway } from '../events/events.gateway';
-import { summarizeInstallation, syncInstallationStageFromItems } from '../../common/utils/installation-progress.util';
+import { summarizeInstallation } from '../../common/utils/installation-progress.util';
 
 @Injectable()
 export class InstallationsService {
-  constructor(private prisma: PrismaService, private events: EventsGateway) {}
-
-  async getAll(locationId?: string) {
-    const data = await this.prisma.installationProgress.findMany({
-      where: locationId ? { locationId } : {},
-      orderBy: [{ locationId: 'asc' }, { milestone: 'asc' }],
-      include: { location: { select: { name: true, province: true } } },
-    });
-    return ok(data);
-  }
-
-  async getByLocation(locationId: string) {
-    const location = await this.prisma.location.findUnique({ where: { id: locationId } });
-    if (!location) throw new NotFoundException('Lokasi tidak ditemukan');
-
-    const data = await this.prisma.installationProgress.findMany({
-      where: { locationId },
-      orderBy: { milestone: 'asc' },
-    });
-    return ok(data);
-  }
-
-  async upsert(dto: UpdateProgressDto) {
-    const existing = await this.prisma.installationProgress.findUnique({
-      where: { locationId_milestone: { locationId: dto.locationId, milestone: dto.milestone } },
-    });
-    const completedAt = dto.percentage >= 100 ? existing?.completedAt ?? new Date() : null;
-
-    const data = await this.prisma.installationProgress.upsert({
-      where: { locationId_milestone: { locationId: dto.locationId, milestone: dto.milestone } },
-      create: {
-        locationId: dto.locationId,
-        milestone: dto.milestone,
-        percentage: dto.percentage,
-        notes: dto.notes,
-        photos: dto.photos as any ?? [],
-        completedBy: dto.completedBy,
-        completedAt,
-      },
-      update: {
-        percentage: dto.percentage,
-        notes: dto.notes,
-        photos: dto.photos as any,
-        completedBy: dto.completedBy,
-        completedAt,
-      },
-    });
-
-    // Endpoint milestone lama tidak menjadi sumber progres tahap instalasi.
-    await syncInstallationStageFromItems(this.prisma, dto.locationId);
-
-    this.events.emitInstallationUpdated(dto.locationId, data);
-    return ok(data, 'Progress instalasi diperbarui');
-  }
-
-  async addPhoto(progressId: string, photo: PhotoEvidenceDto) {
-    const progress = await this.prisma.installationProgress.findUnique({ where: { id: progressId } });
-    if (!progress) throw new NotFoundException('Progress tidak ditemukan');
-
-    const current = (progress.photos as any[]) ?? [];
-    const updated = await this.prisma.installationProgress.update({
-      where: { id: progressId },
-      data: { photos: [...current, photo] as any },
-    });
-    return ok(updated, 'Foto berhasil ditambahkan');
-  }
+  constructor(private prisma: PrismaService) {}
 
   async getSummary(locationId?: string) {
     // Akumulasi dihitung dari persentase instalasi barang di lokasi
-    // (LocationItem.installationPct) — sumber yang sama dengan halaman Instalasi.
+    // (LocationItem.installationPct) — sumber tunggal halaman Instalasi & Laporan.
     const locations = await this.prisma.location.findMany({
       where: locationId ? { id: locationId } : {},
       select: {
@@ -136,5 +69,4 @@ export class InstallationsService {
 
     return ok(alerts);
   }
-
 }

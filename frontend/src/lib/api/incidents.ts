@@ -25,6 +25,7 @@ export interface TicketQuery {
   search?: string;
   page?: number;
   limit?: number;
+  sort?: 'severity' | 'latest';
 }
 
 // API Service

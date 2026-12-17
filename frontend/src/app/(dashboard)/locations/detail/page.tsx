@@ -22,7 +22,7 @@ import {
 import {
   ArrowLeft, MapPin, Users, CheckCircle2, Circle, Loader2, Camera,
   FileText, Plus, Trash2, Pencil, PackagePlus, Play, CheckCheck, Eye,
-  ChevronLeft, ChevronRight, FileUp, Download,
+  ChevronLeft, ChevronRight, FileUp, Download, CalendarDays, ExternalLink, UserCheck,
 } from "lucide-react";
 import {
   useLocation as useLocationDetail,
@@ -44,6 +44,7 @@ import {
   usePermissions,
 } from "@/lib/hooks";
 import { apiClient } from "@/lib/api-client";
+import { useAuthStore } from "@/lib/stores/auth";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { formatDate, formatDateShort, readFileAsDataUrl } from "@/lib/format";
@@ -113,7 +114,9 @@ export default function LocationDetailPage() {
 function LocationDetail() {
   const searchParams = useSearchParams();
   const locationId = searchParams.get("id") ?? "";
-  const { canManageField: canWrite, canUpdateLocation, canManageExpenses } = usePermissions();
+  const { canManageField: canWrite, canUpdateLocation, canManageExpenses, canManageProcurement } = usePermissions();
+  const scopedLocationId = useAuthStore((s) => s.user?.locationId ?? null);
+  const showProcurementSource = canManageProcurement && !scopedLocationId;
 
   const { data: locResponse, isLoading: locLoading } = useLocationDetail(locationId);
   const { data: stagesResponse, isLoading: stagesLoading } = useLocationStages(locationId);
@@ -164,10 +167,50 @@ function LocationDetail() {
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-2xl font-bold tracking-tight">{location.name}</h1>
               <Badge variant="outline">{LocationStatusLabels[location.status]}</Badge>
+              {showProcurementSource && (
+                location.projectLocation?.project ? (
+                  <Link
+                    href={`/projects/detail?id=${location.projectLocation.project.id}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700 hover:bg-blue-100 transition-colors"
+                  >
+                    Proyek: {location.projectLocation.project.code} · {location.projectLocation.project.name}
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                ) : (
+                  <Badge variant="outline" className="text-xs bg-slate-50 text-slate-600 border-slate-200">
+                    Lokasi Manual (Non-Proyek)
+                  </Badge>
+                )
+              )}
             </div>
-            <div className="flex items-center gap-4 mt-1 text-sm text-muted-foreground flex-wrap">
+            {location.address && (
+              <p className="text-sm text-muted-foreground mt-1">{location.address}</p>
+            )}
+            <div className="flex items-center gap-x-4 gap-y-1 mt-1.5 text-sm text-muted-foreground flex-wrap">
               <span className="font-mono">{location.code}</span>
               <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{location.city}, {location.province}</span>
+              {(location.startDate || location.endDate) && (
+                <span className="flex items-center gap-1">
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  {formatDateShort(location.startDate)} – {formatDateShort(location.endDate)}
+                </span>
+              )}
+              {location.coordinator && (
+                <span className="flex items-center gap-1">
+                  <UserCheck className="h-3.5 w-3.5" />
+                  {location.coordinator.name}
+                </span>
+              )}
+              {(location.latitude !== 0 || location.longitude !== 0) && (
+                <a
+                  href={`https://www.google.com/maps?q=${location.latitude},${location.longitude}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary hover:underline inline-flex items-center gap-1"
+                >
+                  Peta <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
               {canManageExpenses && (
                 <Link href={`/expenses?locationId=${locationId}`} className="text-primary hover:underline">
                   Pengeluaran operasional →
@@ -253,7 +296,7 @@ function CapacitySelector({ locationId, currentCapacity, canWrite }: { locationI
   return (
     <>
       <button
-        onClick={() => { if (!canWrite) return; setDraft(currentCapacity); setOpen(true); }}
+        onClick={() => { if (!canWrite) return; setDraft(currentCapacity > 0 ? currentCapacity : 100); setOpen(true); }}
         className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm transition-colors ${canWrite ? 'hover:bg-muted/50' : 'cursor-default'}`}
       >
         <Users className="h-3.5 w-3.5 text-muted-foreground" />
@@ -289,7 +332,7 @@ function CapacitySelector({ locationId, currentCapacity, canWrite }: { locationI
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Batal</Button>
-            <Button disabled={updateCapacity.isPending} onClick={handleSave}>
+            <Button disabled={updateCapacity.isPending || draft <= 0 || draft === currentCapacity} onClick={handleSave}>
               {updateCapacity.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
               Simpan Kapasitas
             </Button>
@@ -338,6 +381,20 @@ function StagePanel({
   const [photoPage, setPhotoPage] = useState(0);
   const [categoryFilter, setCategoryFilter] = useState<StagePhotoCategory | "ALL">("ALL");
 
+  useEffect(() => {
+    return () => {
+      if (photoPreview) URL.revokeObjectURL(photoPreview);
+    };
+  }, [photoPreview]);
+
+  function resetPhotoForm() {
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhotoCaption("");
+    setPhotoCategory(defaultPhotoCategory);
+    setPhotoFile(null);
+    setPhotoPreview("");
+  }
+
   function handlePhotoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -345,6 +402,7 @@ function StagePanel({
       toast.error("Ukuran file maksimal 100 MB");
       return;
     }
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
     setPhotoFile(file);
     setPhotoPreview(URL.createObjectURL(file));
   }
@@ -358,7 +416,13 @@ function StagePanel({
       const res = await apiClient.uploadFile<{ url: string }>("/api/v1/uploads", photoFile);
       addPhoto.mutate(
         { id: stage.id, url: res.data.url, caption: photoCaption, category: photoCategory },
-        { onSuccess: () => { setPhotoOpen(false); setPhotoPage(0); } }
+        {
+          onSuccess: () => {
+            resetPhotoForm();
+            setPhotoOpen(false);
+            setPhotoPage(0);
+          },
+        }
       );
     } catch {
       toast.error("Gagal mengunggah file");
@@ -603,7 +667,7 @@ function StagePanel({
       </div>
 
       {/* Dialog tambah foto */}
-      <Dialog open={photoOpen} onOpenChange={setPhotoOpen}>
+      <Dialog open={photoOpen} onOpenChange={(open) => { if (!open) resetPhotoForm(); setPhotoOpen(open); }}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>Tambah Dokumentasi</DialogTitle>

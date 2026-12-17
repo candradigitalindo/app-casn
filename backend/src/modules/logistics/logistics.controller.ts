@@ -11,11 +11,7 @@ import {
   QueryShipmentDto,
   LogisticsOverviewDto,
 } from './dto/shipment.dto';
-import {
-  CreateInventoryItemDto,
-  InventoryChecklistDto,
-  UpdateInventoryChecklistDto,
-} from './dto/inventory.dto';
+import { CreateInventoryItemDto } from './dto/inventory.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ok } from '../../common/dto/api-response.dto';
@@ -99,43 +95,4 @@ export class LogisticsController {
     return ok(data, 'Item inventaris berhasil ditambahkan');
   }
 
-  // ── INVENTORY CHECKLISTS ───────────────────────────────────
-
-  @Get('inventory/checklists/:locationId')
-  @ApiOperation({ summary: 'Checklist penerimaan barang per lokasi' })
-  async findChecklists(@Param('locationId') locationId: string) {
-    const data = await this.svc.findChecklists(locationId);
-    return ok(data);
-  }
-
-  @Post('inventory/checklists')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR)
-  @ApiOperation({ summary: 'Submit / update checklist penerimaan barang' })
-  async submitChecklist(
-    @Body() dto: InventoryChecklistDto,
-    @CurrentUser() user: any,
-  ) {
-    const data = await this.svc.submitChecklist(dto, user.id);
-    return ok(data, 'Checklist berhasil disimpan');
-  }
-
-  @Patch('inventory/checklists/:id')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.LOGISTICS, UserRole.COORDINATOR)
-  @ApiOperation({ summary: 'Update checklist penerimaan barang' })
-  async updateChecklist(
-    @Param('id') id: string,
-    @Body() dto: UpdateInventoryChecklistDto,
-  ) {
-    const data = await this.svc.updateChecklist(id, dto);
-    return ok(data, 'Checklist berhasil diperbarui');
-  }
-
-  // ── BUFFER STOCK ───────────────────────────────────────────
-
-  @Get('inventory/buffer-stock')
-  @ApiOperation({ summary: 'Ketersediaan stok cadangan seluruh item' })
-  async getBufferStock(@Query('locationId') locationId?: string) {
-    const data = await this.svc.getBufferStock(locationId);
-    return ok(data);
-  }
 }

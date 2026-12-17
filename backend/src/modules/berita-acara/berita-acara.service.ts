@@ -17,8 +17,9 @@ export class BeritaAcaraService {
       where,
       orderBy: { createdAt: 'desc' },
       include: {
-        location: { select: { name: true, city: true } },
+        location: { select: { code: true, name: true, city: true, province: true } },
         approvedBy: { select: { id: true, name: true } },
+        createdBy: { select: { id: true, name: true } },
       },
     });
     return ok(data);

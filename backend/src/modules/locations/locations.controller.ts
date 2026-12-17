@@ -15,6 +15,7 @@ import {
   SeedStandardItemsDto,
 } from './dto/location-item.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ok } from '../../common/dto/api-response.dto';
 
 @ApiTags('Locations')
@@ -27,14 +28,28 @@ export class LocationsController {
 
   @Get()
   @ApiOperation({ summary: 'Daftar semua lokasi dengan filter' })
-  findAll(@Query() query: QueryLocationDto) {
-    return this.svc.findAll(query);
+  findAll(
+    @Query() query: QueryLocationDto,
+    @CurrentUser() user?: { role?: UserRole; locationId?: string | null },
+  ) {
+    return this.svc.findAll(query, user);
+  }
+
+  @Get('options')
+  @ApiOperation({ summary: 'Daftar ringkas titik lokasi untuk dropdown dan filter' })
+  async findOptions(@Query('locationId') locationId?: string) {
+    const data = await this.svc.findOptions(locationId);
+    return ok(data);
   }
 
   @Get('stats/summary')
   @ApiOperation({ summary: 'Statistik nasional untuk dashboard' })
-  async getStatsSummary(@Query('locationId') locationId?: string) {
-    const data = await this.svc.getStatsSummary(locationId);
+  async getStatsSummary(
+    @Query('locationId') locationId?: string,
+    @CurrentUser() user?: { role?: UserRole; locationId?: string | null },
+  ) {
+    const effectiveLocationId = user?.locationId || locationId;
+    const data = await this.svc.getStatsSummary(effectiveLocationId, user);
     return ok(data);
   }
 
@@ -67,15 +82,11 @@ export class LocationsController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Detail satu lokasi' })
-  async findOne(@Param('id') id: string) {
-    const data = await this.svc.findOne(id);
-    return ok(data);
-  }
-
-  @Get(':id/installations')
-  @ApiOperation({ summary: 'Progress instalasi lokasi' })
-  async getInstallations(@Param('id') id: string) {
-    const data = await this.svc.getInstallations(id);
+  async findOne(
+    @Param('id') id: string,
+    @CurrentUser() user?: { role?: UserRole; locationId?: string | null },
+  ) {
+    const data = await this.svc.findOne(id, user);
     return ok(data);
   }
 

@@ -1,7 +1,6 @@
 import {
   UserRole,
   LocationStatus,
-  InstallationMilestone,
   TicketSeverity,
   TicketCategory,
   TicketStatus,
@@ -56,32 +55,18 @@ export interface Location {
   startDate?: string;
   endDate?: string;
   metadata?: Record<string, unknown>;
+  projectLocation?: {
+    id: string;
+    project: { id: string; code: string; name: string; status: string };
+  } | null;
   createdAt: string;
   updatedAt: string;
 }
 
-// ============================================
-// INSTALLATION PROGRESS
-// ============================================
-
-export interface InstallationProgress {
-  id: string;
-  locationId: string;
-  location?: Location;
-  milestone: InstallationMilestone;
-  percentage: number;
-  notes?: string;
-  photos?: Array<{
-    url: string;
-    lat: number;
-    lng: number;
-    timestamp: string;
-  }>;
-  completedBy?: string;
-  completedAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
+export type LocationOption = Pick<
+  Location,
+  'id' | 'code' | 'name' | 'province' | 'city' | 'status' | 'capacity' | 'startDate' | 'endDate'
+>;
 
 // ============================================
 // INCIDENT TICKET
@@ -157,7 +142,15 @@ export interface LogisticsShipment {
   createdById: string;
   createdBy?: User;
   status: ShipmentStatus;
-  manifestItems: Array<{ itemId: string; qty: number }>;
+  manifestItems: Array<{
+    itemId: string;
+    locationItemId?: string;
+    itemName?: string;
+    unit?: string;
+    vendorId?: string;
+    vendorName?: string;
+    qty: number;
+  }>;
   shippedAt?: string;
   arrivedAt?: string;
   receivedBy?: string;
@@ -276,13 +269,43 @@ export interface AuditLog {
 // DASHBOARD STATS
 // ============================================
 
+export interface DashboardShipmentSummary {
+  total: number;
+  packing: number;
+  inTransit: number;
+  arrived: number;
+  received: number;
+  returned: number;
+}
+
+export interface DashboardExpensesSummary {
+  count: number;
+  totalAmount: number;
+}
+
+export interface DashboardProcurementSummary {
+  totalProjects: number;
+  activeProjects: number;
+  draftProjects: number;
+  completedProjects: number;
+  totalVendors: number;
+}
+
 export interface DashboardStats {
   totalLocations: number;
   activeLocations: number;
+  byStatus?: Partial<Record<LocationStatus, number>>;
   openTickets: number;
   resolvedTickets: number;
+  overdueTickets?: number;
+  criticalTickets?: number;
   installationProgress: number;
+  delayedLocations?: number;
   shipmentInTransit: number;
+  shipmentSummary?: DashboardShipmentSummary;
+  pendingBeritaAcara?: number;
+  expensesSummary?: DashboardExpensesSummary | null;
+  procurementSummary?: DashboardProcurementSummary | null;
 }
 
 export interface ProvinceStats {

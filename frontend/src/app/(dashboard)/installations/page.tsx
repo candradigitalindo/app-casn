@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useEffect } from "react";
+import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -12,10 +13,10 @@ import {
 } from "@/components/ui/dialog";
 import {
   Wrench, CheckCircle2, Loader2, Search,
-  ChevronDown, ChevronUp, Users, Circle, Pencil,
+  ChevronDown, ChevronUp, Users, Circle, Pencil, ExternalLink,
 } from "lucide-react";
-import { useAllLocationItems, useLocations, useUpdateLocationItem, usePermissions } from "@/lib/hooks";
-import type { Location, LocationItem } from "@/types/models";
+import { useAllLocationItems, useLocationOptions, useUpdateLocationItem, usePermissions } from "@/lib/hooks";
+import type { LocationOption, LocationItem } from "@/types/models";
 
 type LocStatus = 'belum' | 'berjalan' | 'selesai';
 
@@ -162,11 +163,12 @@ function UpdateItemDialog({
 // Kartu per lokasi
 // ─────────────────────────────────────────────────────────────
 function LocationInstallCard({
-  location, items, canWrite,
+  location, items, canWrite, canManageItems,
 }: {
-  location: Location;
+  location: LocationOption;
   items: LocationItem[];
   canWrite: boolean;
+  canManageItems: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [editItem, setEditItem] = useState<LocationItem | null>(null);
@@ -188,7 +190,19 @@ function LocationInstallCard({
                 {style.icon}
               </div>
               <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
                 <p className="font-semibold text-sm leading-snug">{location.name}</p>
+                {canManageItems && (
+                  <Link
+                    href={`/locations/detail?id=${location.id}`}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                    title="Kelola daftar barang, kuantitas & alokasi di Detail Lokasi"
+                  >
+                    Kelola Barang
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                )}
+              </div>
                 <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                   <span className="text-xs font-mono text-muted-foreground">{location.code}</span>
                   <span className="text-xs text-muted-foreground">{location.city}, {location.province}</span>
@@ -220,7 +234,14 @@ function LocationInstallCard({
           />
 
           {items.length === 0 ? (
-            <p className="text-xs text-muted-foreground italic">Belum ada item terdaftar di lokasi ini.</p>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-xs text-muted-foreground italic">Belum ada item terdaftar di lokasi ini.</p>
+              {canManageItems && (
+                <Link href={`/locations/detail?id=${location.id}`} className="text-xs font-medium text-primary hover:underline">
+                  Tambah / Seed Barang di Detail Lokasi →
+                </Link>
+              )}
+            </div>
           ) : (
             <>
               {/* Ringkasan singkat */}
@@ -335,10 +356,10 @@ function LocationInstallCard({
 export default function InstallationsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<LocStatus | "ALL">("ALL");
-  const { canUpdateInstallation: canWrite } = usePermissions();
+  const { canUpdateInstallation: canWrite, canManageLocationItems: canManageItems } = usePermissions();
 
   const { data: itemsResponse, isLoading: itemsLoading } = useAllLocationItems();
-  const { data: locResponse, isLoading: locLoading } = useLocations({});
+  const { data: locResponse, isLoading: locLoading } = useLocationOptions();
 
   const locationData = useMemo(() => {
     const allItems = itemsResponse?.data ?? [];
@@ -392,7 +413,7 @@ export default function InstallationsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Instalasi</h1>
         <p className="text-muted-foreground text-sm mt-1">
-          Progress instalasi item per titik lokasi — klik ikon edit untuk update persentase
+          Eksekusi &amp; pemantauan persentase instalasi sarpras per titik lokasi (sinkron otomatis ke tahap Instalasi). Daftar &amp; kuantitas barang dikelola di Detail Lokasi.
         </p>
       </div>
 
@@ -445,7 +466,7 @@ export default function InstallationsPage() {
       ) : (
         <div className="space-y-4">
           {filtered.map(({ loc, items }) => (
-            <LocationInstallCard key={loc.id} location={loc} items={items} canWrite={canWrite} />
+            <LocationInstallCard key={loc.id} location={loc} items={items} canWrite={canWrite} canManageItems={canManageItems} />
           ))}
           {filtered.length === 0 && (
             <div className="text-center py-16">

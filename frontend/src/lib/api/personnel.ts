@@ -92,10 +92,14 @@ export const personnelApi = {
   deleteAttendance: (id: string): Promise<ApiResponse<null>> =>
     apiClient.delete(`/api/v1/personnel/attendance/${id}`),
 
-  getSummary: (): Promise<ApiResponse<{
+  getSummary: (locationId?: string | null): Promise<ApiResponse<{
     total: number;
+    assigned?: number;
+    unassigned?: number;
     presentToday: number;
     byLocation: Array<{ locationId: string; locationName: string; total: number; present: number }>;
   }>> =>
-    apiClient.get('/api/v1/personnel/summary'),
+    apiClient.get('/api/v1/personnel/summary', {
+      params: locationId ? { locationId } : undefined,
+    }),
 };

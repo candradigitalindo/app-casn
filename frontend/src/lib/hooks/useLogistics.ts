@@ -32,6 +32,8 @@ export function useUpdateShipment() {
       logisticsApi.updateShipment(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: shipmentKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: ['locations', 'stats'] });
+      queryClient.invalidateQueries({ queryKey: ['stages'] });
     },
     onError: handleQueryError,
   });
@@ -43,6 +45,8 @@ export function useCreateShipment() {
     mutationFn: logisticsApi.createShipment,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: shipmentKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: ['locations', 'stats'] });
+      queryClient.invalidateQueries({ queryKey: ['stages'] });
     },
     onError: handleQueryError,
   });
@@ -54,6 +58,8 @@ export function useDeleteShipment() {
     mutationFn: (id: string) => logisticsApi.deleteShipment(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: shipmentKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: ['locations', 'stats'] });
+      queryClient.invalidateQueries({ queryKey: ['stages'] });
     },
     onError: handleQueryError,
   });

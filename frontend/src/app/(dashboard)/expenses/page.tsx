@@ -7,7 +7,7 @@ import { handleQueryError, ApiError } from '@/lib/api-client';
 import { expensesApi, Expense, ExpenseFilters } from '@/lib/api/expenses';
 import { money } from '@/lib/api/projects';
 import { vendorsApi } from '@/lib/api/vendors';
-import { useLocations } from '@/lib/hooks/useLocations';
+import { useLocationOptions } from '@/lib/hooks/useLocations';
 import { usePermissions } from '@/lib/hooks/usePermissions';
 import { useAuthStore } from '@/lib/stores/auth';
 import { formatDateShort, todayDateInput } from '@/lib/format';
@@ -276,7 +276,7 @@ function ExpensesPage() {
     queryFn: () => expensesApi.summary(filters.locationId!),
     enabled: canManageExpenses && !!filters.locationId,
   });
-  const locations = useLocations({}, canManageExpenses);
+  const locations = useLocationOptions(canManageExpenses);
   const vendors = useQuery({
     queryKey: ['vendors', 'expense-options'],
     queryFn: () => vendorsApi.getVendors(),

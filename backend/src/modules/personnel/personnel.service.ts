@@ -168,8 +168,11 @@ export class PersonnelService {
     const wibNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
     const today = new Date(Date.UTC(wibNow.getUTCFullYear(), wibNow.getUTCMonth(), wibNow.getUTCDate()));
 
-    const [total, presentToday, locations, presentByLocation] = await Promise.all([
+    const [total, unassigned, presentToday, locations, presentByLocation] = await Promise.all([
       this.prisma.personnel.count({ where: locationId ? { locationId } : {} }),
+      locationId
+        ? Promise.resolve(0)
+        : this.prisma.personnel.count({ where: { locationId: null } }),
       this.prisma.personnelAttendance.count({
         where: { ...(locationId ? { locationId } : {}), date: today, present: true },
       }),
@@ -192,9 +195,10 @@ export class PersonnelService {
         locationId: l.id,
         locationName: l.name,
         total: l._count.personnel,
-        present: presentMap.get(l.id) ?? 0,
+        present: Math.min(l._count.personnel, presentMap.get(l.id) ?? 0),
       }));
 
-    return ok({ total, presentToday, byLocation });
+    const assigned = Math.max(0, total - unassigned);
+    return ok({ total, assigned, unassigned, presentToday, byLocation });
   }
 }

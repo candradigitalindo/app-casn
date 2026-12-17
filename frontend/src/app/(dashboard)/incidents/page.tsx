@@ -24,10 +24,10 @@ import {
   TicketCategoryLabels, TicketSeverity, TicketCategory,
 } from "@/types/enums";
 import {
-  useTickets, useCreateTicket, useUpdateTicketStatus, useLocations, useDeleteTicket,
+  useTickets, useCreateTicket, useUpdateTicketStatus, useLocationOptions, useDeleteTicket,
 } from "@/lib/hooks";
 import { usePermissions } from "@/lib/hooks";
-import type { IncidentTicket, Location } from "@/types/models";
+import type { IncidentTicket, LocationOption } from "@/types/models";
 import { toast } from "sonner";
 
 // ─────────────────────────────────────────────────────────────
@@ -396,7 +396,7 @@ function CreateTicketDialog({
   onOpenChange: (v: boolean) => void;
   form: FormState;
   setForm: React.Dispatch<React.SetStateAction<FormState>>;
-  locations: Location[];
+  locations: LocationOption[];
   onSubmit: () => void;
   isPending: boolean;
 }) {
@@ -641,12 +641,12 @@ export default function IncidentsPage() {
   const [page, setPage] = useListPage(`${debounced}:${statusFilter}:${sevFilter}`);
   const { data: response, isLoading } = useTickets({ page, limit: 20, search: debounced || undefined,
     status: statusFilter === 'ALL' ? undefined : statusFilter, severity: sevFilter === 'ALL' ? undefined : sevFilter });
-  const { data: locResponse } = useLocations({});
+  const { data: locResponse } = useLocationOptions();
   const createTicket = useCreateTicket();
   const deleteTicket = useDeleteTicket();
 
   const tickets: IncidentTicket[] = response?.data ?? [];
-  const locations: Location[] = useMemo(() => locResponse?.data ?? [], [locResponse]);
+  const locations: LocationOption[] = useMemo(() => locResponse?.data ?? [], [locResponse]);
   const locMap = useMemo(
     () => Object.fromEntries(locations.map((l) => [l.id, l.name])),
     [locations]

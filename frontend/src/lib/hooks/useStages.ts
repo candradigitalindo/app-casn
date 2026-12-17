@@ -1,4 +1,5 @@
 'use client';
+import { useAuthStore } from '@/lib/stores/auth';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -55,8 +56,9 @@ export function useLocationStages(locationId: string) {
 }
 
 export function useStagesSummary() {
+  const scopedLocationId = useAuthStore((s) => s.user?.locationId ?? null);
   return useQuery({
-    queryKey: stageKeys.summary(),
+    queryKey: [...stageKeys.summary(), scopedLocationId],
     queryFn: () => stagesApi.getSummary(),
     staleTime: 60 * 1000,
   });
@@ -119,6 +121,7 @@ export function useCreateBeritaAcara() {
     onSuccess: () => {
       // beritaAcaraKeys.all mencakup list DAN rekap laporan ['berita-acara','report']
       queryClient.invalidateQueries({ queryKey: beritaAcaraKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['locations', 'stats'] });
     },
     onError: handleQueryError,
   });
@@ -136,7 +139,10 @@ export function useApproveBeritaAcara() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => beritaAcaraApi.approve(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: beritaAcaraKeys.all }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: beritaAcaraKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['locations', 'stats'] });
+    },
     onError: handleQueryError,
   });
 }
@@ -145,7 +151,10 @@ export function useRejectBeritaAcara() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, note }: { id: string; note: string }) => beritaAcaraApi.reject(id, note),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: beritaAcaraKeys.all }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: beritaAcaraKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['locations', 'stats'] });
+    },
     onError: handleQueryError,
   });
 }
@@ -157,6 +166,7 @@ export function useDeleteBeritaAcara() {
     onSuccess: () => {
       // beritaAcaraKeys.all mencakup list DAN rekap laporan ['berita-acara','report']
       queryClient.invalidateQueries({ queryKey: beritaAcaraKeys.all });
+      queryClient.invalidateQueries({ queryKey: ['locations', 'stats'] });
     },
     onError: handleQueryError,
   });

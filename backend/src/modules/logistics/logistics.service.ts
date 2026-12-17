@@ -6,7 +6,8 @@ import {
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../../database/prisma.service';
 import { EventsGateway } from '../events/events.gateway';
-import { InventoryCategory, Prisma, ShipmentStatus } from '@prisma/client';
+import { InventoryCategory, Prisma, ShipmentStatus, StageStatus } from '@prisma/client';
+import { syncLocationStatusFromStages } from '../../common/utils/location-status.util';
 
 function categoryFromItemName(name: string): InventoryCategory {
   const n = name.toLowerCase();
@@ -27,11 +28,7 @@ import {
   QueryShipmentDto,
   LogisticsOverviewDto,
 } from './dto/shipment.dto';
-import {
-  CreateInventoryItemDto,
-  InventoryChecklistDto,
-  UpdateInventoryChecklistDto,
-} from './dto/inventory.dto';
+import { CreateInventoryItemDto } from './dto/inventory.dto';
 import { paginate } from '../../common/dto/api-response.dto';
 
 const SHIPMENT_SELECT = {
@@ -71,8 +68,28 @@ export class LogisticsService {
     const where: Prisma.LocationWhereInput = { ...base, ...(status ? statusFilter(status) : {}) };
     const keys = ['NONE', ...priority];
     const [data, total, counts] = await Promise.all([
-      this.prisma.location.findMany({ where, skip: (page - 1) * limit, take: limit, orderBy: [{ province: 'asc' }, { name: 'asc' }],
-        include: { shipments: { orderBy: { createdAt: 'desc' }, include: { createdBy: { select: { id: true, name: true } } } } } }),
+      this.prisma.location.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: [{ province: 'asc' }, { name: 'asc' }],
+        include: {
+          shipments: { orderBy: { createdAt: 'desc' }, include: { createdBy: { select: { id: true, name: true } } } },
+          locationItems: {
+            select: {
+              id: true,
+              name: true,
+              qty: true,
+              unit: true,
+              masterItemId: true,
+              supplyAllocations: {
+                select: { id: true, qty: true, vendor: { select: { id: true, name: true, code: true } } },
+              },
+            },
+            orderBy: { name: 'asc' },
+          },
+        },
+      }),
       this.prisma.location.count({ where }),
       Promise.all(keys.map((key) => this.prisma.location.count({ where: { ...base, ...statusFilter(key) } }))),
     ]);
@@ -116,7 +133,99 @@ export class LogisticsService {
     return s;
   }
 
+  private async syncPreparationStageFromShipments(locationId?: string) {
+    if (!locationId || !this.prisma.locationStage || !this.prisma.locationItem) return;
+    const [existingStage, locationItems, shipments] = await Promise.all([
+      this.prisma.locationStage.findUnique({
+        where: { locationId_phase: { locationId, phase: 'PERSIAPAN' } },
+      }),
+      this.prisma.locationItem.findMany({
+        where: { locationId },
+        select: { id: true, name: true, qty: true, masterItemId: true },
+      }),
+      this.prisma.logisticsShipment.findMany({
+        where: { destinationLocationId: locationId, status: { not: 'RETURNED' } },
+        select: { status: true, manifestItems: true },
+      }),
+    ]);
+
+    // Jangan menimpa tahap PERSIAPAN yang sudah diselesaikan manual di lapangan
+    if (existingStage?.status === StageStatus.COMPLETED) return;
+
+    const totalNeededUnits = locationItems.reduce((sum, item) => sum + Math.max(0, item.qty), 0);
+    const receivedShipments = shipments.filter((s) => s.status === 'RECEIVED');
+    const activeShipments = shipments.filter((s) => ['PACKING', 'IN_TRANSIT', 'ARRIVED', 'RECEIVED'].includes(s.status));
+
+    if (activeShipments.length === 0) return;
+
+    // Hitung unit yang benar-benar sudah diterima (status RECEIVED) per kebutuhan lokasi
+    let receivedUnits = 0;
+    if (totalNeededUnits > 0) {
+      const receivedByLocItem = new Map<string, number>();
+      const byId = new Map(locationItems.map((i) => [i.id, i]));
+      const byName = new Map(locationItems.map((i) => [i.name.trim().toLowerCase(), i]));
+
+      for (const shp of receivedShipments) {
+        const list = Array.isArray(shp.manifestItems) ? (shp.manifestItems as Array<Record<string, any>>) : [];
+        for (const m of list) {
+          const qty = Number(m.qty) || 0;
+          if (qty <= 0) continue;
+          const locItem =
+            (m.locationItemId ? byId.get(String(m.locationItemId)) : undefined) ??
+            byId.get(String(m.itemId)) ??
+            (m.itemName ? byName.get(String(m.itemName).trim().toLowerCase()) : undefined);
+          if (locItem) {
+            receivedByLocItem.set(locItem.id, (receivedByLocItem.get(locItem.id) ?? 0) + qty);
+          }
+        }
+      }
+      for (const item of locationItems) {
+        receivedUnits += Math.min(item.qty, receivedByLocItem.get(item.id) ?? 0);
+      }
+    }
+
+    const computedPct =
+      totalNeededUnits > 0
+        ? Math.min(100, Math.round((receivedUnits / totalNeededUnits) * 100))
+        : receivedShipments.length > 0
+        ? 100
+        : Math.max(existingStage?.progress ?? 0, 25);
+
+    const nextProgress = Math.max(existingStage?.progress ?? 0, computedPct);
+    const nextStatus =
+      totalNeededUnits > 0 && receivedUnits >= totalNeededUnits
+        ? StageStatus.COMPLETED
+        : StageStatus.IN_PROGRESS;
+    const now = new Date();
+
+    await this.prisma.locationStage.upsert({
+      where: { locationId_phase: { locationId, phase: 'PERSIAPAN' } },
+      create: {
+        locationId,
+        phase: 'PERSIAPAN',
+        status: nextStatus,
+        progress: nextProgress,
+        startedAt: now,
+        completedAt: nextStatus === StageStatus.COMPLETED ? now : null,
+      },
+      update: {
+        status: nextStatus,
+        progress: nextProgress,
+        startedAt: existingStage?.startedAt ?? now,
+        ...(nextStatus === StageStatus.COMPLETED ? { completedAt: existingStage?.completedAt ?? now } : {}),
+      },
+    });
+    await syncLocationStatusFromStages(this.prisma, locationId);
+    this.events?.emitLocationUpdated?.(locationId, { stageSynced: 'PERSIAPAN', progress: nextProgress });
+  }
+
   async createShipment(dto: CreateShipmentDto, createdById: string) {
+    const dest = await this.prisma.location.findUnique({
+      where: { id: dto.destinationLocationId },
+      select: { id: true },
+    });
+    if (!dest) throw new NotFoundException('Titik lokasi tujuan tidak ditemukan');
+
     const shipmentNumber = `SHP-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
     const created = await this.prisma.logisticsShipment.create({
@@ -131,6 +240,7 @@ export class LogisticsService {
       },
       select: SHIPMENT_SELECT,
     });
+    await this.syncPreparationStageFromShipments(created.destinationLocationId);
     this.events.emitShipmentUpdated(created.id, created);
     return created;
   }
@@ -149,6 +259,9 @@ export class LogisticsService {
       data: { ...dto, ...timestamps },
       select: SHIPMENT_SELECT,
     });
+    if (dto.status && dto.status !== shipment.status) {
+      await this.syncPreparationStageFromShipments(updated.destinationLocationId);
+    }
     this.events.emitShipmentUpdated(id, updated);
     return updated;
   }
@@ -219,79 +332,4 @@ export class LogisticsService {
     return this.prisma.inventoryItem.create({ data: dto });
   }
 
-  // ──────────────────────────────────────────────────────────
-  // INVENTORY CHECKLISTS (per lokasi)
-  // ──────────────────────────────────────────────────────────
-
-  async findChecklists(locationId: string) {
-    return this.prisma.inventoryChecklist.findMany({
-      where: { locationId },
-      include: { item: true },
-      orderBy: { item: { name: 'asc' } },
-    });
-  }
-
-  async submitChecklist(dto: InventoryChecklistDto, verifiedBy: string) {
-    // Upsert: update jika sudah ada, create jika belum
-    return this.prisma.inventoryChecklist.upsert({
-      where: { locationId_itemId: { locationId: dto.locationId, itemId: dto.itemId } },
-      update: {
-        expectedQty: dto.expectedQty,
-        receivedQty: dto.receivedQty,
-        damagedQty: dto.damagedQty,
-        missingQty: dto.missingQty,
-        notes: dto.notes,
-        photos: dto.photos,
-        verifiedBy,
-        verifiedAt: new Date(),
-      },
-      create: {
-        ...dto,
-        verifiedBy,
-        verifiedAt: new Date(),
-      },
-      include: { item: true },
-    });
-  }
-
-  async updateChecklist(id: string, dto: UpdateInventoryChecklistDto) {
-    const cl = await this.prisma.inventoryChecklist.findUnique({ where: { id } });
-    if (!cl) throw new NotFoundException('Checklist tidak ditemukan');
-    return this.prisma.inventoryChecklist.update({
-      where: { id },
-      data: dto,
-      include: { item: true },
-    });
-  }
-
-  // ──────────────────────────────────────────────────────────
-  // BUFFER STOCK
-  // ──────────────────────────────────────────────────────────
-
-  async getBufferStock(locationId?: string) {
-    // Hitung total penerimaan vs ekspektasi per item di seluruh lokasi
-    const items = await this.prisma.inventoryItem.findMany({
-      include: {
-        checklists: { where: locationId ? { locationId } : {}, select: { expectedQty: true, receivedQty: true, damagedQty: true } },
-      },
-    });
-
-    return items.map((item) => {
-      const totalExpected = item.checklists.reduce((s, c) => s + c.expectedQty, 0);
-      const totalReceived = item.checklists.reduce((s, c) => s + c.receivedQty, 0);
-      const totalDamaged = item.checklists.reduce((s, c) => s + c.damagedQty, 0);
-      const available = totalReceived - totalDamaged;
-      return {
-        itemId: item.id,
-        itemCode: item.code,
-        itemName: item.name,
-        category: item.category,
-        totalExpected,
-        totalReceived,
-        totalDamaged,
-        available,
-        fulfillmentRate: totalExpected > 0 ? Math.round((totalReceived / totalExpected) * 100) : 0,
-      };
-    });
-  }
 }

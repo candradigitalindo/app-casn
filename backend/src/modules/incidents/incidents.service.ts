@@ -17,7 +17,7 @@ export class IncidentsService {
   constructor(private prisma: PrismaService, private events: EventsGateway) {}
 
   async findAll(query: TicketQueryDto) {
-    const { page, limit, skip, locationId, status, severity, search } = query;
+    const { page, limit, skip, locationId, status, severity, search, sort } = query;
 
     const where: any = {};
     if (locationId) where.locationId = locationId;
@@ -38,7 +38,7 @@ export class IncidentsService {
         where,
         skip,
         take: limit,
-        orderBy: [{ severity: 'asc' }, { createdAt: 'desc' }],
+        orderBy: sort === 'latest' ? [{ createdAt: 'desc' }] : [{ severity: 'desc' }, { createdAt: 'desc' }],
         include: { location: { select: { name: true, city: true } }, assignee: { select: { id: true, name: true } } },
       }),
       this.prisma.incidentTicket.count({ where }),

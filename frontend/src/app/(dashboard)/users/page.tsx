@@ -17,7 +17,7 @@ import {
   Plus, Search, Pencil, Trash2, UserCheck, UserX, Loader2, Users, ShieldCheck, MapPin,
 } from "lucide-react";
 import {
-  useUsers, useCreateUser, useUpdateUser, useDeleteUser, useToggleUserActive, useLocations, usePermissions,
+  useUsers, useCreateUser, useUpdateUser, useDeleteUser, useToggleUserActive, useLocationOptions, usePermissions,
 } from "@/lib/hooks";
 import { CreateUserDto } from "@/lib/api/users";
 import type { User } from "@/types/models";
@@ -126,7 +126,7 @@ function UserDialog({
   };
 
   // Daftar lokasi untuk dropdown penugasan (admin tidak ter-scope)
-  const { data: locResponse } = useLocations({});
+  const { data: locResponse } = useLocationOptions();
   const locationOptions = useMemo(() => locResponse?.data ?? [], [locResponse]);
   const NO_LOCATION = "__none__";
 

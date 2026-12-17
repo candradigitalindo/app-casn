@@ -16,7 +16,7 @@ const { Reflector } = require('@nestjs/core');
 const { RolesGuard } = require('../src/common/guards/roles.guard');
 const { StagesController } = require('../src/modules/stages/stages.controller');
 const { BeritaAcaraController } = require('../src/modules/berita-acara/berita-acara.controller');
-const { InstallationsController } = require('../src/modules/installations/installations.controller');
+const { LocationsController } = require('../src/modules/locations/locations.controller');
 const { IncidentsController } = require('../src/modules/incidents/incidents.controller');
 
 const events = { emitTicketUpdated() {}, emitShipmentUpdated() {} };
@@ -157,11 +157,28 @@ test('menutup tiket mempertahankan waktu resolusi pertama; membuka ulang menghap
   assert.equal(data.resolutionNote, '');
 });
 
-test('upsert checklist memperbarui jumlah ekspektasi', async () => {
-  let data;
-  const service = new LogisticsService({ inventoryChecklist: { upsert: async (args) => (data = args.update) } }, events);
-  await service.submitChecklist({ locationId: 'loc', itemId: 'item', expectedQty: 200, receivedQty: 100 }, 'u');
-  assert.equal(data.expectedQty, 200);
+test('penerimaan pengiriman menyinkronkan progres tahap PERSIAPAN dari LocationItem', async () => {
+  let upserted;
+  const prisma = {
+    logisticsShipment: {
+      findUnique: async () => ({ id: 's1', destinationLocationId: 'loc1', status: 'ARRIVED', manifestItems: [{ itemId: 'li1', locationItemId: 'li1', qty: 50 }] }),
+      update: async () => ({ id: 's1', destinationLocationId: 'loc1', status: 'RECEIVED', manifestItems: [{ itemId: 'li1', locationItemId: 'li1', qty: 50 }] }),
+      findMany: async () => ([{ status: 'RECEIVED', manifestItems: [{ itemId: 'li1', locationItemId: 'li1', qty: 50 }] }]),
+    },
+    locationStage: {
+      findUnique: async () => ({ id: 'st1', locationId: 'loc1', phase: 'PERSIAPAN', status: 'NOT_STARTED', progress: 0 }),
+      upsert: async (args) => (upserted = args.update),
+      findMany: async () => ([]),
+    },
+    locationItem: {
+      findMany: async () => ([{ id: 'li1', name: 'Laptop', qty: 100, masterItemId: null }]),
+    },
+    location: { update: async () => ({}) },
+  };
+  const service = new LogisticsService(prisma, { ...events, emitLocationUpdated() {} });
+  await service.updateShipment('s1', { status: 'RECEIVED' });
+  assert.equal(upserted.status, 'IN_PROGRESS');
+  assert.equal(upserted.progress, 50);
 });
 
 test('update status pengiriman yang sama tidak menggeser timestamp', async () => {
@@ -226,7 +243,7 @@ test('scope lokasi memeriksa pemilik resource dan memaksa filter daftar', async 
 
 test('peran pengawasan tidak dapat mengubah data operasional tetapi boleh membuat tiket', () => {
   const guard = new RolesGuard(new Reflector());
-  for (const [Controller, method] of [[StagesController, 'update'], [InstallationsController, 'upsert'], [BeritaAcaraController, 'update'], [IncidentsController, 'updateStatus']]) {
+  for (const [Controller, method] of [[StagesController, 'update'], [LocationsController, 'updateItem'], [BeritaAcaraController, 'update'], [IncidentsController, 'updateStatus']]) {
     assert.equal(guard.canActivate({ ...context({ user: { role: UserRole.PIMPINAN } }), getHandler: () => Controller.prototype[method], getClass: () => Controller }), false);
   }
   assert.equal(guard.canActivate({ ...context({ user: { role: UserRole.PIMPINAN } }), getHandler: () => IncidentsController.prototype.create, getClass: () => IncidentsController }), true);

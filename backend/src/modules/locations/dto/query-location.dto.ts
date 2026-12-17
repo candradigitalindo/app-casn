@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsIn, IsOptional, IsString } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { LocationStatus } from '@prisma/client';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
@@ -28,4 +28,9 @@ export class QueryLocationDto extends PaginationDto {
   @IsOptional()
   @IsString()
   search?: string;
+
+  @ApiPropertyOptional({ enum: ['PROJECT', 'MANUAL'] })
+  @IsOptional()
+  @IsIn(['PROJECT', 'MANUAL'])
+  source?: 'PROJECT' | 'MANUAL';
 }

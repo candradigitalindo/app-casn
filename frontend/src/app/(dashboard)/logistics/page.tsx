@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { ListPagination, useListPage, useDebouncedSearch } from "@/components/list-pagination";
 import { useMemo, useState, useEffect } from "react";
+import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -20,15 +21,34 @@ import {
 import {
   Search, Truck, Package, MapPin, CheckCircle2, Loader2,
   ChevronDown, ChevronUp, Clock, Users, Box, Plus, Pencil,
-  Trash2, ArrowRight,
+  Trash2, ArrowRight, Building2, Sparkles, ExternalLink,
 } from "lucide-react";
 import { ShipmentStatus, ShipmentStatusLabels } from "@/types/enums";
 import {
-  useLocations, useCreateShipment, useUpdateShipment,
+  useLocationOptions, useCreateShipment, useUpdateShipment,
   useDeleteShipment, useInventoryItems, usePermissions, useProvinces,
+  useLocationItems, useShipments,
 } from "@/lib/hooks";
 import { formatDateShort } from "@/lib/format";
-import type { LogisticsShipment, Location, InventoryItem } from "@/types/models";
+import type { LogisticsShipment, Location, LocationOption, LocationItem, InventoryItem } from "@/types/models";
+
+type OverviewLocationItem = {
+  id: string;
+  name: string;
+  qty: number;
+  unit: string;
+  masterItemId?: string | null;
+  supplyAllocations?: Array<{ id: string; qty: number; vendor: { id: string; name: string; code?: string | null } }>;
+};
+
+type OverviewLocation = Location & {
+  shipments: LogisticsShipment[];
+  locationItems?: OverviewLocationItem[];
+};
+
+function originLabel(origin: string): string {
+  return !origin || origin === "wh-1" ? "Gudang Pusat" : origin;
+}
 
 
 const STATUS_PRIORITY: Record<ShipmentStatus, number> = {
@@ -106,8 +126,13 @@ function aggregateItems(shipments: LogisticsShipment[], itemNames: Record<string
   const map: Record<string, { name: string; qty: number; status: ShipmentStatus }[]> = {};
   shipments.forEach((shp) => {
     shp.manifestItems.forEach((m) => {
-      if (!map[m.itemId]) map[m.itemId] = [];
-      map[m.itemId].push({ name: itemNames[m.itemId] ?? m.itemId, qty: m.qty, status: shp.status });
+      const key = m.locationItemId ?? m.itemId;
+      if (!map[key]) map[key] = [];
+      map[key].push({
+        name: m.itemName ?? itemNames[m.itemId] ?? m.itemId,
+        qty: m.qty,
+        status: shp.status,
+      });
     });
   });
   return Object.entries(map).map(([itemId, entries]) => {
@@ -149,32 +174,133 @@ function CreateShipmentDialog({
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  locations: Location[];
+  locations: LocationOption[];
   inventoryItems: InventoryItem[];
 }) {
   const createShipment = useCreateShipment();
 
-  const emptyQtys = () => Object.fromEntries(inventoryItems.map((i) => [i.id, 0]));
-
   const [destId, setDestId] = useState("");
   const [locSearch, setLocSearch] = useState("");
   const [locPickerOpen, setLocPickerOpen] = useState(false);
-  const [qtys, setQtys] = useState<Record<string, number>>(emptyQtys);
+  const [origin, setOrigin] = useState("Gudang Pusat");
+  const [activeVendorId, setActiveVendorId] = useState<string | null>(null);
+  const [trackingNotes, setTrackingNotes] = useState("");
+  const [qtys, setQtys] = useState<Record<string, number>>({});
   const [itemSearch, setItemSearch] = useState("");
 
-  // Reset form setiap dialog dibuka (dialog selalu ter-mount dari parent).
+  // Tarik daftar barang kebutuhan aktual & riwayat pengiriman titik lokasi tujuan
+  const { data: locItemsRes, isLoading: locItemsLoading } = useLocationItems(destId);
+  const { data: destShipmentsRes } = useShipments(destId ? { destinationLocationId: destId } : {});
+
+  const locationItems: LocationItem[] = useMemo(() => locItemsRes?.data ?? [], [locItemsRes]);
+  const useLocationMode = locationItems.length > 0;
+
+  // Hitung jumlah yang sudah pernah dikirim (kecuali RETURNED) per barang lokasi
+  const shippedByKey = useMemo(() => {
+    const map: Record<string, number> = {};
+    const list = (destShipmentsRes?.data ?? []).filter((s) => s.destinationLocationId === destId && s.status !== ShipmentStatus.RETURNED);
+    for (const shp of list) {
+      for (const m of shp.manifestItems) {
+        const key = m.locationItemId ?? m.itemId;
+        map[key] = (map[key] ?? 0) + m.qty;
+      }
+    }
+    return map;
+  }, [destShipmentsRes, destId]);
+
+  // Kumpulkan vendor pemasok dari LocationSupplyAllocation lokasi ini
+  const vendorPresets = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; itemCount: number; totalQty: number; byItem: Record<string, number> }>();
+    for (const item of locationItems) {
+      for (const alloc of item.supplyAllocations ?? []) {
+        const cur = map.get(alloc.vendor.id) ?? {
+          id: alloc.vendor.id,
+          name: alloc.vendor.name,
+          itemCount: 0,
+          totalQty: 0,
+          byItem: {},
+        };
+        cur.itemCount += 1;
+        cur.totalQty += alloc.qty;
+        cur.byItem[item.id] = (cur.byItem[item.id] ?? 0) + alloc.qty;
+        map.set(alloc.vendor.id, cur);
+      }
+    }
+    return Array.from(map.values());
+  }, [locationItems]);
+
+  // Reset form setiap dialog dibuka
   useEffect(() => {
     if (!open) return;
-    setDestId(""); setLocSearch(""); setQtys(emptyQtys()); setItemSearch("");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setDestId("");
+    setLocSearch("");
+    setLocPickerOpen(false);
+    setOrigin("Gudang Pusat");
+    setActiveVendorId(null);
+    setTrackingNotes("");
+    setQtys({});
+    setItemSearch("");
   }, [open]);
 
+  function selectDestination(id: string) {
+    setDestId(id);
+    setLocPickerOpen(false);
+    setLocSearch("");
+    setOrigin("Gudang Pusat");
+    setActiveVendorId(null);
+    setQtys({});
+    setItemSearch("");
+  }
+
+  function applyRemainingFill() {
+    if (!useLocationMode) return;
+    const next: Record<string, number> = {};
+    for (const item of locationItems) {
+      const rem = Math.max(0, item.qty - (shippedByKey[item.id] ?? 0));
+      if (rem > 0) next[item.id] = rem;
+    }
+    setActiveVendorId(null);
+    setQtys(next);
+  }
+
+  function applyVendorPreset(vendor: { id: string; name: string; byItem: Record<string, number> }) {
+    setOrigin(`Vendor: ${vendor.name}`);
+    setActiveVendorId(vendor.id);
+    const next: Record<string, number> = {};
+    for (const [locItemId, vQty] of Object.entries(vendor.byItem)) {
+      if (vQty > 0) next[locItemId] = vQty;
+    }
+    setQtys(next);
+  }
+
   function handleSubmit() {
-    const manifestItems = Object.entries(qtys)
-      .filter(([, q]) => q > 0)
-      .map(([itemId, qty]) => ({ itemId, qty }));
+    const activeVendor = vendorPresets.find((v) => v.id === activeVendorId);
+    const manifestItems = useLocationMode
+      ? locationItems
+          .filter((item) => (qtys[item.id] ?? 0) > 0)
+          .map((item) => ({
+            itemId: item.id,
+            locationItemId: item.id,
+            itemName: item.name,
+            unit: item.unit,
+            ...(activeVendor ? { vendorId: activeVendor.id, vendorName: activeVendor.name } : {}),
+            qty: qtys[item.id],
+          }))
+      : inventoryItems
+          .filter((item) => (qtys[item.id] ?? 0) > 0)
+          .map((item) => ({
+            itemId: item.id,
+            itemName: item.name,
+            qty: qtys[item.id],
+          }));
+
     createShipment.mutate(
-      { originWarehouseId: 'wh-1', destinationLocationId: destId, manifestItems },
+      {
+        originWarehouseId: origin.trim() || "Gudang Pusat",
+        destinationLocationId: destId,
+        ...(trackingNotes.trim() ? { trackingNotes: trackingNotes.trim() } : {}),
+        manifestItems,
+      },
       { onSuccess: () => onOpenChange(false) }
     );
   }
@@ -184,15 +310,20 @@ function CreateShipmentDialog({
     return !q || l.name.toLowerCase().includes(q) || l.code.toLowerCase().includes(q) || l.city.toLowerCase().includes(q) || l.province.toLowerCase().includes(q);
   });
 
-  const filteredItems = inventoryItems.filter((i) => {
+  const filteredLocItems = locationItems.filter((i) => {
+    const q = itemSearch.toLowerCase();
+    return !q || i.name.toLowerCase().includes(q) || (i.supplyAllocations ?? []).some((a) => a.vendor.name.toLowerCase().includes(q));
+  });
+
+  const filteredInvItems = inventoryItems.filter((i) => {
     const q = itemSearch.toLowerCase();
     return !q || i.name.toLowerCase().includes(q) || i.code.toLowerCase().includes(q);
   });
 
   const destLocation = locations.find((l) => l.id === destId);
-  const selectedItems = inventoryItems.filter((i) => (qtys[i.id] ?? 0) > 0);
-  const totalQty = Object.values(qtys).reduce((s, q) => s + q, 0);
-  const valid = destId && totalQty > 0;
+  const selectedEntries = Object.entries(qtys).filter(([, q]) => q > 0);
+  const totalQty = selectedEntries.reduce((s, [, q]) => s + q, 0);
+  const valid = !!destId && totalQty > 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -201,7 +332,7 @@ function CreateShipmentDialog({
         <div className="px-6 pt-5 pb-4 border-b shrink-0">
           <DialogTitle className="text-base">Buat Pengiriman Baru</DialogTitle>
           <DialogDescription className="mt-0.5 text-xs">
-            Pilih titik lokasi tujuan, pilih barang, dan tentukan jumlahnya.
+            Pilih titik lokasi tujuan — daftar kebutuhan barang &amp; alokasi vendor ditarik otomatis dari lokasi.
           </DialogDescription>
         </div>
 
@@ -214,7 +345,6 @@ function CreateShipmentDialog({
                 Titik Lokasi Tujuan
               </Label>
 
-              {/* Trigger / selected card */}
               {destLocation ? (
                 <button
                   type="button"
@@ -256,7 +386,6 @@ function CreateShipmentDialog({
                 </button>
               )}
 
-              {/* Picker dropdown */}
               {locPickerOpen && (
                 <div className="rounded-xl border bg-white shadow-lg overflow-hidden">
                   <div className="px-3 py-2.5 border-b">
@@ -279,127 +408,249 @@ function CreateShipmentDialog({
                       <button
                         key={l.id}
                         type="button"
-                        onClick={() => {
-                          // Ganti lokasi → reset isian, karena jumlah standar
-                          // tiap barang mengikuti kapasitas lokasi.
-                          if (l.id !== destId) setQtys(emptyQtys());
-                          setDestId(l.id);
-                          setLocPickerOpen(false);
-                        }}
-                        className={`w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-muted/40 transition-colors ${destId === l.id ? 'bg-primary/5' : ''}`}
+                        onClick={() => selectDestination(l.id)}
+                        className={`w-full text-left px-3.5 py-2.5 hover:bg-muted/40 transition-colors flex items-center justify-between gap-2 ${
+                          l.id === destId ? "bg-primary/5" : ""
+                        }`}
                       >
-                        <div className={`h-7 w-7 rounded-md flex items-center justify-center shrink-0 ${destId === l.id ? 'bg-primary/15' : 'bg-muted'}`}>
-                          <MapPin className={`h-3.5 w-3.5 ${destId === l.id ? 'text-primary' : 'text-muted-foreground'}`} />
-                        </div>
-                        <div className="flex-1 min-w-0">
+                        <div className="min-w-0">
                           <p className="text-sm font-medium truncate">{l.name}</p>
                           <p className="text-[11px] text-muted-foreground">{l.city}, {l.province}</p>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right shrink-0">
                           <span className="text-[10px] font-mono text-muted-foreground">{l.code}</span>
-                          <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
+                          <p className="flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
                             <Users className="h-2.5 w-2.5" />{l.capacity}
-                          </span>
+                          </p>
                         </div>
                       </button>
                     ))}
-                  </div>
-                  <div className="px-3 py-2 border-t bg-muted/20 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setLocPickerOpen(false)}
-                      className="text-xs text-muted-foreground hover:text-foreground"
-                    >Tutup</button>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* ── Pilih Barang ── */}
-            {/* Daftar barang baru tampil setelah lokasi dipilih, karena jumlah
-                standar tiap barang mengikuti tier kapasitas lokasi tujuan. */}
+            {/* ── Asal Pengiriman / Pemasok + Barang ── */}
             {!destLocation ? (
-              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-muted-foreground/20 py-10 text-center">
-                <Package className="h-8 w-8 text-muted-foreground/40" />
-                <p className="text-sm text-muted-foreground">Pilih lokasi tujuan terlebih dahulu</p>
-                <p className="text-[11px] text-muted-foreground/70 max-w-xs">
-                  Jumlah standar tiap barang berbeda mengikuti kapasitas peserta lokasi tujuan.
-                </p>
+              <p className="text-xs text-muted-foreground text-center py-6 border border-dashed rounded-lg">
+                Pilih titik lokasi tujuan terlebih dahulu untuk melihat daftar kebutuhan barang &amp; alokasi vendor.
+              </p>
+            ) : locItemsLoading ? (
+              <div className="flex justify-center py-8">
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
               </div>
             ) : (
-            <div className="space-y-2">
-              <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Pilih Barang
-                <span className="ml-2 normal-case font-normal tracking-normal text-muted-foreground/70">
-                  standar tier {Math.min(Math.max(Math.ceil(destLocation.capacity / 100), 1), 5) * 100} peserta/sesi
-                </span>
-              </Label>
-              <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                <Input
-                  value={itemSearch}
-                  onChange={(e) => setItemSearch(e.target.value)}
-                  placeholder="Cari nama atau kode barang..."
-                  className="pl-8 h-8 text-sm"
-                />
-              </div>
-              {/* Header kolom */}
-              <div className="flex items-center gap-3 px-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                <span className="flex-1">Barang</span>
-                <span className="w-20 text-center">Standar</span>
-                <span className="w-20 text-center">Dikirim</span>
-              </div>
-              <div className="space-y-1.5 max-h-[45vh] overflow-y-auto pr-1">
-                {filteredItems.length === 0 && (
-                  <p className="text-xs text-muted-foreground text-center py-4">Tidak ada barang ditemukan</p>
-                )}
-                {filteredItems.map((item) => {
-                  const qty = qtys[item.id] ?? 0;
-                  const colors = CATEGORY_COLORS[item.category] ?? CATEGORY_COLORS.NETWORK;
-                  const selected = qty > 0;
-                  const standar = expectedQty(item, destLocation?.capacity);
-                  return (
-                    <div
-                      key={item.id}
-                      className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${
-                        selected ? 'border-primary/40 bg-primary/5' : 'bg-white hover:bg-muted/30'
+              <>
+                {/* Asal / Pemasok */}
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Asal Pengiriman / Pemasok
+                  </Label>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { setOrigin("Gudang Pusat"); setActiveVendorId(null); }}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        activeVendorId === null && origin === "Gudang Pusat"
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-white hover:bg-muted text-muted-foreground"
                       }`}
                     >
-                      <div className={`h-8 w-8 rounded-md flex items-center justify-center shrink-0 ${colors.bg}`}>
-                        <span className={`h-2 w-2 rounded-full ${colors.dot}`} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium leading-snug truncate" title={item.name}>{item.name}</p>
-                        <p className={`text-[10px] font-mono ${colors.text}`}>{item.code}</p>
-                      </div>
-                      {/* Jumlah standar sesuai tier kapasitas lokasi — klik untuk isi */}
+                      <Building2 className="h-3 w-3" /> Gudang Pusat
+                    </button>
+                    {vendorPresets.map((v) => (
                       <button
+                        key={v.id}
                         type="button"
-                        onClick={() => setQtys((q) => ({ ...q, [item.id]: standar }))}
-                        title="Klik untuk mengisi jumlah sesuai standar"
-                        className="w-20 shrink-0 text-center text-sm tabular-nums text-muted-foreground hover:text-primary transition-colors"
+                        onClick={() => applyVendorPreset(v)}
+                        title="Klik untuk isi otomatis barang yang dialokasikan ke vendor ini"
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          activeVendorId === v.id
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "bg-blue-50/70 hover:bg-blue-100/80 text-blue-800 border-blue-200"
+                        }`}
                       >
-                        {standar.toLocaleString("id-ID")}
+                        <Sparkles className="h-3 w-3" />
+                        {v.name} ({v.itemCount} item · {v.totalQty})
                       </button>
-                      {/* Jumlah dikirim — bisa diketik */}
-                      <Input
-                        type="number"
-                        min={0}
-                        value={qty === 0 ? "" : qty}
-                        placeholder="0"
-                        onChange={(e) => {
-                          const v = Math.max(0, parseInt(e.target.value, 10) || 0);
-                          setQtys((q) => ({ ...q, [item.id]: v }));
-                        }}
-                        className={`w-20 h-8 shrink-0 text-center text-sm font-semibold tabular-nums ${
-                          selected ? 'border-primary/50 text-primary' : ''
-                        } ${qty > standar ? 'border-amber-400 text-amber-600' : ''}`}
-                      />
+                    ))}
+                  </div>
+                  <Input
+                    value={origin}
+                    onChange={(e) => setOrigin(e.target.value)}
+                    placeholder="cth: Gudang Pusat / Nama Vendor"
+                    className="h-8 text-sm"
+                  />
+                </div>
+
+                {/* Daftar Barang */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      {useLocationMode ? `Barang Kebutuhan Lokasi (${locationItems.length} item)` : "Barang Katalog Standar"}
+                    </Label>
+                    {useLocationMode && (
+                      <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={applyRemainingFill}>
+                        <Sparkles className="h-3 w-3 mr-1" /> Isi Sisa Kebutuhan
+                      </Button>
+                    )}
+                  </div>
+
+                  {!useLocationMode && (
+                    <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800">
+                      Lokasi ini belum memiliki daftar barang kebutuhan di Detail Lokasi — menampilkan katalog standar tier{" "}
+                      {Math.min(Math.max(Math.ceil(destLocation.capacity / 100), 1), 5) * 100} peserta/sesi.
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                  )}
+
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                    <Input
+                      value={itemSearch}
+                      onChange={(e) => setItemSearch(e.target.value)}
+                      placeholder={useLocationMode ? "Cari nama barang atau vendor pemasok..." : "Cari nama atau kode barang..."}
+                      className="pl-8 h-8 text-sm"
+                    />
+                  </div>
+
+                  {useLocationMode ? (
+                    <>
+                      <div className="flex items-center gap-3 px-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        <span className="flex-1">Barang &amp; Alokasi Vendor</span>
+                        <span className="w-16 text-center">Butuh</span>
+                        <span className="w-16 text-center">Terkirim</span>
+                        <span className="w-20 text-center">Kirim</span>
+                      </div>
+                      <div className="space-y-1.5 max-h-[38vh] overflow-y-auto pr-1">
+                        {filteredLocItems.length === 0 && (
+                          <p className="text-xs text-muted-foreground text-center py-4">Tidak ada barang ditemukan</p>
+                        )}
+                        {filteredLocItems.map((item) => {
+                          const qty = qtys[item.id] ?? 0;
+                          const shipped = shippedByKey[item.id] ?? 0;
+                          const remaining = Math.max(0, item.qty - shipped);
+                          const selected = qty > 0;
+                          return (
+                            <div
+                              key={item.id}
+                              className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                                selected ? "border-primary/40 bg-primary/5" : "bg-white hover:bg-muted/30"
+                              }`}
+                            >
+                              <div className="flex-1 min-w-0">
+                                <p className="text-sm font-medium leading-snug truncate" title={item.name}>{item.name}</p>
+                                <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                                  <span className="text-[10px] text-muted-foreground">{item.unit}</span>
+                                  {(item.supplyAllocations ?? []).map((a) => (
+                                    <span key={a.id} className="text-[10px] bg-blue-50 text-blue-700 border border-blue-200 rounded px-1.5 py-0">
+                                      {a.vendor.name}: {a.qty}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setQtys((q) => ({ ...q, [item.id]: remaining || item.qty }))}
+                                title="Klik untuk isi sisa kebutuhan"
+                                className="w-16 shrink-0 text-center text-xs tabular-nums text-muted-foreground hover:text-primary font-medium"
+                              >
+                                {item.qty.toLocaleString("id-ID")}
+                              </button>
+                              <span className={`w-16 shrink-0 text-center text-xs tabular-nums ${
+                                shipped >= item.qty ? "text-emerald-600 font-semibold" : "text-muted-foreground"
+                              }`}>
+                                {shipped.toLocaleString("id-ID")}
+                              </span>
+                              <Input
+                                type="number"
+                                min={0}
+                                value={qty === 0 ? "" : qty}
+                                placeholder="0"
+                                onChange={(e) => {
+                                  const v = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                  setQtys((q) => ({ ...q, [item.id]: v }));
+                                }}
+                                className={`w-20 h-8 shrink-0 text-center text-sm font-semibold tabular-nums ${
+                                  selected ? "border-primary/50 text-primary" : ""
+                                } ${shipped + qty > item.qty ? "border-amber-400 text-amber-600" : ""}`}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-3 px-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        <span className="flex-1">Barang</span>
+                        <span className="w-20 text-center">Standar</span>
+                        <span className="w-20 text-center">Dikirim</span>
+                      </div>
+                      <div className="space-y-1.5 max-h-[38vh] overflow-y-auto pr-1">
+                        {filteredInvItems.length === 0 && (
+                          <p className="text-xs text-muted-foreground text-center py-4">Tidak ada barang ditemukan</p>
+                        )}
+                        {filteredInvItems.map((item) => {
+                          const qty = qtys[item.id] ?? 0;
+                          const colors = CATEGORY_COLORS[item.category] ?? CATEGORY_COLORS.NETWORK;
+                          const selected = qty > 0;
+                          const standar = expectedQty(item, destLocation?.capacity);
+                          return (
+                            <div
+                              key={item.id}
+                              className={`flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                                selected ? "border-primary/40 bg-primary/5" : "bg-white hover:bg-muted/30"
+                              }`}
+                            >
+                              <div className={`h-8 w-8 rounded-md flex items-center justify-center shrink-0 ${colors.bg}`}>
+                                <span className={`h-2 w-2 rounded-full ${colors.dot}`} />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <p className="text-sm font-medium leading-snug truncate" title={item.name}>{item.name}</p>
+                                <p className={`text-[10px] font-mono ${colors.text}`}>{item.code}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setQtys((q) => ({ ...q, [item.id]: standar }))}
+                                title="Klik untuk mengisi jumlah sesuai standar"
+                                className="w-20 shrink-0 text-center text-sm tabular-nums text-muted-foreground hover:text-primary transition-colors"
+                              >
+                                {standar.toLocaleString("id-ID")}
+                              </button>
+                              <Input
+                                type="number"
+                                min={0}
+                                value={qty === 0 ? "" : qty}
+                                placeholder="0"
+                                onChange={(e) => {
+                                  const v = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                  setQtys((q) => ({ ...q, [item.id]: v }));
+                                }}
+                                className={`w-20 h-8 shrink-0 text-center text-sm font-semibold tabular-nums ${
+                                  selected ? "border-primary/50 text-primary" : ""
+                                } ${qty > standar ? "border-amber-400 text-amber-600" : ""}`}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Catatan awal */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Catatan Pengiriman (opsional)
+                  </Label>
+                  <Input
+                    value={trackingNotes}
+                    onChange={(e) => setTrackingNotes(e.target.value)}
+                    placeholder="cth: Pengiriman tahap 1 via ekspedisi darat / No. Pol kendaraan"
+                    className="h-8 text-sm"
+                  />
+                </div>
+              </>
             )}
 
           </div>
@@ -408,8 +659,8 @@ function CreateShipmentDialog({
         {/* Footer */}
         <div className="border-t px-6 py-4 shrink-0 flex items-center justify-between gap-3 bg-muted/20">
           <p className="text-xs text-muted-foreground tabular-nums">
-            {selectedItems.length > 0
-              ? <><span className="font-semibold text-foreground">{selectedItems.length}</span> jenis barang · <span className="font-semibold text-foreground">{totalQty.toLocaleString("id-ID")}</span> unit</>
+            {selectedEntries.length > 0
+              ? <><span className="font-semibold text-foreground">{selectedEntries.length}</span> jenis barang · <span className="font-semibold text-foreground">{totalQty.toLocaleString("id-ID")}</span> unit</>
               : "Belum ada barang dipilih"}
           </p>
           <div className="flex gap-2">
@@ -492,10 +743,10 @@ function AdvanceStatusDialog({
           <div className="rounded-lg bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground space-y-1">
             <p className="font-medium text-foreground">Isi Pengiriman</p>
             <div className="flex flex-wrap gap-1.5 mt-1">
-              {shipment.manifestItems.map((m) => (
-                <span key={m.itemId} className="inline-flex gap-1 bg-white border rounded px-2 py-0.5">
-                  {itemNames[m.itemId] ?? m.itemId}
-                  <span className="font-semibold text-foreground">{m.qty}</span>
+              {shipment.manifestItems.map((m, idx) => (
+                <span key={`${m.locationItemId ?? m.itemId}-${idx}`} className="inline-flex gap-1 bg-white border rounded px-2 py-0.5">
+                  {m.itemName ?? itemNames[m.itemId] ?? m.itemId}
+                  <span className="font-semibold text-foreground">{m.qty}{m.unit ? ` ${m.unit}` : ""}</span>
                 </span>
               ))}
             </div>
@@ -615,8 +866,8 @@ export default function LogisticsPage() {
 
   const debounced = useDebouncedSearch(search);
   const [page, setPage] = useListPage(`${debounced}:${statusFilter}:${provinceFilter}`);
-  const overview = useQuery({ queryKey: ['shipments', 'list', 'overview', page, debounced, statusFilter, provinceFilter], queryFn: () => apiClient.get<(Location & { shipments: LogisticsShipment[] })[]>('/api/v1/logistics/overview', { params: { page, limit: 20, search: debounced || undefined, status: statusFilter === 'ALL' ? undefined : statusFilter, province: provinceFilter === 'ALL' ? undefined : provinceFilter } }), refetchInterval: 60000 });
-  const { data: locationsResponse } = useLocations({}, createOpen);
+  const overview = useQuery({ queryKey: ['shipments', 'list', 'overview', page, debounced, statusFilter, provinceFilter], queryFn: () => apiClient.get<OverviewLocation[]>('/api/v1/logistics/overview', { params: { page, limit: 20, search: debounced || undefined, status: statusFilter === 'ALL' ? undefined : statusFilter, province: provinceFilter === 'ALL' ? undefined : provinceFilter } }), refetchInterval: 60000 });
+  const { data: locationsResponse } = useLocationOptions(createOpen);
   const { data: inventoryResponse } = useInventoryItems();
   const { data: provRes } = useProvinces();
   const masterProvinces = useMemo(() => provRes?.data ?? [], [provRes]);
@@ -625,7 +876,7 @@ export default function LogisticsPage() {
     () => overview.data?.data.flatMap((loc) => loc.shipments) ?? [],
     [overview.data]
   );
-  const allLocations: Location[] = locationsResponse?.data ?? [];
+  const allLocations: LocationOption[] = locationsResponse?.data ?? [];
   const inventoryItems: InventoryItem[] = useMemo(() => inventoryResponse?.data ?? [], [inventoryResponse]);
 
   const itemNames = useMemo(
@@ -776,7 +1027,7 @@ export default function LogisticsPage() {
 function LocationLogisticsCard({
   location, shipments, overallStatus, progress, items, onAdvance, onEdit, canManage, itemNames,
 }: {
-  location: Location;
+  location: OverviewLocation;
   shipments: LogisticsShipment[];
   overallStatus: StatusStyleKey;
   progress: { total: number; received: number; pct: number };
@@ -810,7 +1061,10 @@ function LocationLogisticsCard({
               {style.icon}
             </div>
             <div className="min-w-0">
-              <p className="font-semibold text-sm leading-snug">{location.name}</p>
+              <Link href={`/locations/detail?id=${location.id}`} className="font-semibold text-sm leading-snug hover:text-primary hover:underline inline-flex items-center gap-1">
+                {location.name}
+                <ExternalLink className="h-3 w-3 opacity-50" />
+              </Link>
               <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                 <span className="text-xs font-mono text-muted-foreground">{location.code}</span>
                 <span className="text-xs text-muted-foreground">{location.city}, {location.province}</span>
@@ -840,17 +1094,26 @@ function LocationLogisticsCard({
           <p className="text-xs text-muted-foreground italic">Belum ada pengiriman ke titik lokasi ini.</p>
         ) : (
           <>
-            {/* Progress */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-muted-foreground">Progress penerimaan</span>
-                <span className="font-semibold">
-                  {progress.received}/{progress.total} item
-                  <span className="text-muted-foreground ml-1">({progress.pct}%)</span>
-                </span>
-              </div>
-              <Progress value={progress.pct} className="h-2" />
-            </div>
+            {/* Progress penerimaan vs total dikirim & kebutuhan lokasi */}
+            {(() => {
+              const neededUnits = (location.locationItems ?? []).reduce((s, i) => s + i.qty, 0);
+              const denom = neededUnits > 0 ? neededUnits : progress.total;
+              const pct = denom > 0 ? Math.min(100, Math.round((progress.received / denom) * 100)) : 0;
+              return (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs gap-2 flex-wrap">
+                    <span className="text-muted-foreground">
+                      {neededUnits > 0 ? "Pemenuhan kebutuhan lokasi (diterima)" : "Progress penerimaan"}
+                    </span>
+                    <span className="font-semibold tabular-nums">
+                      {progress.received.toLocaleString("id-ID")}/{denom.toLocaleString("id-ID")} unit
+                      <span className="text-muted-foreground ml-1">({pct}%)</span>
+                    </span>
+                  </div>
+                  <Progress value={pct} className="h-2" />
+                </div>
+              );
+            })()}
 
             {/* Status tiap item */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -891,11 +1154,15 @@ function LocationLogisticsCard({
                       <div key={shp.id} className="rounded-lg border bg-gray-50/50 px-3 py-3 space-y-2.5">
                         {/* Header row */}
                         <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             {ss.icon}
                             <span className="text-xs font-semibold">{shp.shipmentNumber}</span>
                             <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${ss.badge}`}>
                               {ss.label}
+                            </Badge>
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-white text-muted-foreground">
+                              <Building2 className="h-2.5 w-2.5 mr-1" />
+                              {originLabel(shp.originWarehouseId)}
                             </Badge>
                           </div>
                           <span className="text-xs text-muted-foreground">{totalQty} item</span>
@@ -903,10 +1170,10 @@ function LocationLogisticsCard({
 
                         {/* Manifest */}
                         <div className="flex flex-wrap gap-1.5">
-                          {shp.manifestItems.map((m) => (
-                            <span key={m.itemId} className="inline-flex gap-1 text-[11px] bg-white border rounded px-2 py-0.5 text-muted-foreground">
-                              {itemNames[m.itemId] ?? m.itemId}
-                              <span className="font-semibold text-foreground">{m.qty}</span>
+                          {shp.manifestItems.map((m, idx) => (
+                            <span key={`${m.locationItemId ?? m.itemId}-${idx}`} className="inline-flex gap-1 text-[11px] bg-white border rounded px-2 py-0.5 text-muted-foreground">
+                              {m.itemName ?? itemNames[m.itemId] ?? m.itemId}
+                              <span className="font-semibold text-foreground">{m.qty}{m.unit ? ` ${m.unit}` : ""}</span>
                             </span>
                           ))}
                         </div>

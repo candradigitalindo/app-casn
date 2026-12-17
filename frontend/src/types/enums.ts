@@ -22,13 +22,6 @@ export enum LocationStatus {
   CLOSED = 'CLOSED',
 }
 
-export enum InstallationMilestone {
-  LAYOUT_20 = 'LAYOUT_20',
-  INFRASTRUCTURE_50 = 'INFRASTRUCTURE_50',
-  DEPLOYMENT_80 = 'DEPLOYMENT_80',
-  COMPLETED_100 = 'COMPLETED_100',
-}
-
 export enum TicketSeverity {
   LOW = 'LOW',
   MEDIUM = 'MEDIUM',
@@ -159,13 +152,6 @@ export const LocationStatusLabels: Record<LocationStatus, string> = {
   [LocationStatus.INSTALLATION_IN_PROGRESS]: 'Instalasi Berjalan',
   [LocationStatus.READY]: 'Siap',
   [LocationStatus.CLOSED]: 'Ditutup',
-};
-
-export const InstallationMilestoneLabels: Record<InstallationMilestone, string> = {
-  [InstallationMilestone.LAYOUT_20]: 'Tata Letak (20%)',
-  [InstallationMilestone.INFRASTRUCTURE_50]: 'Infrastruktur Dasar (50%)',
-  [InstallationMilestone.DEPLOYMENT_80]: 'Deployment Perangkat (80%)',
-  [InstallationMilestone.COMPLETED_100]: 'Uji Coba & Siap (100%)',
 };
 
 export const TicketSeverityLabels: Record<TicketSeverity, string> = {

@@ -8,6 +8,7 @@ import { useAuthStore } from '@/lib/stores/auth';
 export const locationKeys = {
   all: ['locations'] as const,
   lists: () => [...locationKeys.all, 'list'] as const,
+  options: () => [...locationKeys.all, 'options'] as const,
   details: () => [...locationKeys.all, 'detail'] as const,
   detail: (id: string) => [...locationKeys.details(), id] as const,
   stats: () => [...locationKeys.all, 'stats'] as const,
@@ -28,10 +29,25 @@ export function useLocations(query: LocationQuery = {}, enabled = true) {
   });
 }
 
+// Daftar ringkas lokasi (tanpa join berat) untuk dropdown, filter, dan banner scope
+export function useLocationOptions(enabled = true) {
+  const scopedLocationId = useAuthStore((s) => s.user?.locationId ?? null);
+  return useQuery({
+    queryKey: [...locationKeys.options(), scopedLocationId],
+    queryFn: () => locationsApi.getLocationOptions(),
+    enabled,
+    staleTime: 60 * 1000,
+    select: scopedLocationId
+      ? (res) => ({ ...res, data: (res.data ?? []).filter((l) => l.id === scopedLocationId) })
+      : undefined,
+  });
+}
+
 // Status scope lokasi user: terikat ke lokasi? lokasinya masih ada?
 export function useLocationScope() {
   const scopedLocationId = useAuthStore((s) => s.user?.locationId);
-  const { data, isLoading } = useLocations({});
+  // Hanya query jika user benar-benar terikat ke satu lokasi
+  const { data, isLoading } = useLocationOptions(!!scopedLocationId);
   return {
     scopedLocationId: scopedLocationId ?? null,
     // true = user terikat lokasi tapi lokasinya tidak ditemukan (mis. sudah dihapus)
@@ -48,9 +64,11 @@ export function useLocation(id: string) {
 }
 
 export function useLocationStats() {
+  const scopedLocationId = useAuthStore((s) => s.user?.locationId ?? null);
+  const role = useAuthStore((s) => s.user?.role ?? null);
   return useQuery({
-    queryKey: locationKeys.stats(),
-    queryFn: () => locationsApi.getNationalStats(),
+    queryKey: [...locationKeys.stats(), scopedLocationId, role],
+    queryFn: () => locationsApi.getNationalStats(scopedLocationId),
     // Refetch stats every 30 seconds for real-time feel
     refetchInterval: 30 * 1000,
   });
@@ -63,8 +81,9 @@ export function useCreateLocation() {
   return useMutation({
     mutationFn: locationsApi.createLocation,
     onSuccess: () => {
-      // Invalidate locations list
+      // Invalidate locations list & options
       queryClient.invalidateQueries({ queryKey: locationKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: locationKeys.options() });
     },
     onError: handleQueryError,
   });
@@ -79,8 +98,9 @@ export function useUpdateLocation() {
     onSuccess: (data, variables) => {
       // Invalidate and refetch location details
       queryClient.invalidateQueries({ queryKey: locationKeys.detail(variables.id) });
-      // Invalidate locations list
+      // Invalidate locations list & options
       queryClient.invalidateQueries({ queryKey: locationKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: locationKeys.options() });
     },
     onError: handleQueryError,
   });
@@ -112,8 +132,9 @@ export function useUpdateCapacity() {
       // Invalidate seluruh cache item (kuantitas di-scale ulang, termasuk
       // daftar gabungan ['location-items','all'] milik halaman Instalasi)
       queryClient.invalidateQueries({ queryKey: ['location-items'] });
-      // Invalidate locations list
+      // Invalidate locations list & options
       queryClient.invalidateQueries({ queryKey: locationKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: locationKeys.options() });
     },
     onError: handleQueryError,
   });

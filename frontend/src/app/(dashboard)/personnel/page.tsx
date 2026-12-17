@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useAuthStore } from "@/lib/stores/auth";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,12 +21,14 @@ import {
 import {
   Users, Plus, Pencil, Trash2, Search, Loader2,
   GraduationCap, MapPin, Phone, FileText, Upload, ExternalLink, Award, IdCard,
+  UserMinus, CheckCircle2, AlertCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   useAllPersonnel, useSavePersonnel, useDeletePersonnelGlobal,
-  useLocations, usePermissions,
+  useLocationOptions, usePermissions, usePersonnelRequirements,
 } from "@/lib/hooks";
+import type { PersonnelRequirement } from "@/lib/api/master-data";
 import { personnelApi, type CreatePersonnelDto } from "@/lib/api/personnel";
 import {
   PersonnelRole, PersonnelRoleLabels, PersonnelRoleColors,
@@ -56,6 +60,7 @@ interface FormState {
   educationLevel: EducationLevel | ""; educationMajor: string; educationInstitution: string;
   diplomaFileUrl: string; diplomaFileName: string;
   honor: string; recommendedRole: PersonnelRole | "";
+  locationId: string;
   notes: string;
 }
 
@@ -85,17 +90,48 @@ const EMPTY_FORM: FormState = {
   educationLevel: "", educationMajor: "", educationInstitution: "",
   diplomaFileUrl: "", diplomaFileName: "",
   honor: "", recommendedRole: "",
+  locationId: "",
   notes: "",
 };
 
-export default function PersonnelMasterPage() {
+function getLocationRequirement(
+  capacity: number,
+  tiers: PersonnelRequirement[],
+): Record<PersonnelRole, number> {
+  const sorted = [...tiers].sort((a, b) => a.capacity - b.capacity);
+  const match = sorted.find((t) => capacity <= t.capacity) ?? sorted[sorted.length - 1];
+  return {
+    [PersonnelRole.KOORDINATOR]: match?.koordinator ?? 0,
+    [PersonnelRole.TENAGA_IT]: match?.tenagaIt ?? 0,
+    [PersonnelRole.ELEKTRIKAL]: match?.elektrikal ?? 0,
+    [PersonnelRole.TENAGA_SARPRAS]: match?.sarpras ?? 0,
+    [PersonnelRole.PENGAWAS_INSTANSI]: 0,
+  };
+}
+
+function PersonnelMasterContent() {
+  const searchParams = useSearchParams();
+  const scopedLocationId = useAuthStore((s) => s.user?.locationId ?? null);
   const { canManageField: canWrite } = usePermissions();
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
-  const [locationFilter, setLocationFilter] = useState("");
+  const [locationFilter, setLocationFilter] = useState(
+    () => scopedLocationId || searchParams.get("locationId") || "",
+  );
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Personnel | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Personnel | null>(null);
+  const [unassignTarget, setUnassignTarget] = useState<Personnel | null>(null);
+
+  // Sinkronkan filter ketika navigasi dari halaman Presensi (?locationId=...)
+  useEffect(() => {
+    if (scopedLocationId) {
+      setLocationFilter(scopedLocationId);
+      return;
+    }
+    const qLoc = searchParams.get("locationId");
+    if (qLoc) setLocationFilter(qLoc);
+  }, [searchParams, scopedLocationId]);
   const [form, setForm] = useState<FormState>({ ...EMPTY_FORM });
   const [uploading, setUploading] = useState<UploadKind | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -109,20 +145,58 @@ export default function PersonnelMasterPage() {
       ? { unassigned: true }
       : locationFilter ? { locationId: locationFilter } : {}),
   });
-  const { data: locationsRes } = useLocations({ limit: 100 });
+  const { data: locationsRes } = useLocationOptions();
+  const { data: requirementsRes } = usePersonnelRequirements();
   const save = useSavePersonnel();
   const remove = useDeletePersonnelGlobal();
 
   const personnel: Personnel[] = data?.data ?? [];
   const locations = useMemo(() => locationsRes?.data ?? [], [locationsRes]);
 
+  const selectedLocation = useMemo(
+    () =>
+      locationFilter && locationFilter !== "UNASSIGNED"
+        ? locations.find((l) => l.id === locationFilter) ?? null
+        : null,
+    [locationFilter, locations],
+  );
+
+  // Hitung pemenuhan formasi saat satu titik lokasi sedang dipilih
+  const selectedLocFormation = useMemo(() => {
+    if (!selectedLocation) return null;
+    const req = getLocationRequirement(selectedLocation.capacity, requirementsRes?.data ?? []);
+    const assignedAtLoc = personnel.filter((p) => p.locationId === selectedLocation.id);
+    const counts: Record<PersonnelRole, number> = {
+      [PersonnelRole.KOORDINATOR]: assignedAtLoc.filter((p) => p.role === PersonnelRole.KOORDINATOR).length,
+      [PersonnelRole.TENAGA_IT]: assignedAtLoc.filter((p) => p.role === PersonnelRole.TENAGA_IT).length,
+      [PersonnelRole.ELEKTRIKAL]: assignedAtLoc.filter((p) => p.role === PersonnelRole.ELEKTRIKAL).length,
+      [PersonnelRole.TENAGA_SARPRAS]: assignedAtLoc.filter((p) => p.role === PersonnelRole.TENAGA_SARPRAS).length,
+      [PersonnelRole.PENGAWAS_INSTANSI]: assignedAtLoc.filter((p) => p.role === PersonnelRole.PENGAWAS_INSTANSI).length,
+    };
+    return { req, counts };
+  }, [selectedLocation, requirementsRes, personnel]);
+
   const locationFilterOptions = useMemo<SearchableSelectOption[]>(
-    () => [
-      { value: "", label: "Semua penugasan" },
-      { value: "UNASSIGNED", label: "Belum ditugaskan" },
-      ...locations.map((l) => ({ value: l.id, label: `${l.code} · ${l.name}` })),
-    ],
-    [locations],
+    () =>
+      scopedLocationId
+        ? locations.map((l) => ({ value: l.id, label: `${l.code} · ${l.name}` }))
+        : [
+            { value: "", label: "Semua penugasan" },
+            { value: "UNASSIGNED", label: "Belum ditugaskan" },
+            ...locations.map((l) => ({ value: l.id, label: `${l.code} · ${l.name}` })),
+          ],
+    [locations, scopedLocationId],
+  );
+
+  const assignLocationOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      scopedLocationId
+        ? locations.map((l) => ({ value: l.id, label: `${l.code} · ${l.name}` }))
+        : [
+            { value: "", label: "Belum ditugaskan (cadangan / pool)" },
+            ...locations.map((l) => ({ value: l.id, label: `${l.code} · ${l.name}` })),
+          ],
+    [locations, scopedLocationId],
   );
   const roleFilterOptions = useMemo<SearchableSelectOption[]>(
     () => [{ value: "", label: "Semua jabatan" }, ...ROLE_OPTIONS],
@@ -131,7 +205,10 @@ export default function PersonnelMasterPage() {
 
   function openCreate() {
     setEditing(null);
-    setForm({ ...EMPTY_FORM });
+    const defaultLoc =
+      scopedLocationId ||
+      (locationFilter && locationFilter !== "UNASSIGNED" ? locationFilter : "");
+    setForm({ ...EMPTY_FORM, locationId: defaultLoc });
     setDialogOpen(true);
   }
 
@@ -157,6 +234,7 @@ export default function PersonnelMasterPage() {
       diplomaFileName: p.diplomaFileName ?? "",
       honor: p.honorPerDay ? String(Math.round(Number(p.honorPerDay))) : "",
       recommendedRole: p.recommendedRole ?? "",
+      locationId: p.locationId ?? scopedLocationId ?? "",
       notes: p.notes ?? "",
     });
     setDialogOpen(true);
@@ -186,12 +264,11 @@ export default function PersonnelMasterPage() {
 
   function handleSubmit() {
     if (!formValid) return;
-    // Penugasan lokasi sengaja TIDAK dikirim dari halaman ini —
-    // create = belum ditugaskan; edit = penugasan tidak berubah.
-    // Penugasan dikelola di halaman Presensi.
+    const effectiveLocationId = scopedLocationId || (form.locationId || null);
     const payload: CreatePersonnelDto = {
       name: form.name.trim(),
       role: form.role as PersonnelRole,
+      locationId: effectiveLocationId,
       phone: form.phone.trim(),
       email: form.email.trim() || null,
       nik: form.nik.trim(),
@@ -236,9 +313,8 @@ export default function PersonnelMasterPage() {
             <h1 className="text-2xl font-bold tracking-tight">Data Tenaga Teknis</h1>
           </div>
           <p className="text-muted-foreground text-sm mt-1">
-            Master tenaga teknis sesuai Kepsesma 240/2026: data pribadi beserta pas foto dan KTP, ijazah (min. SMA sederajat),
-            honor, penugasan titik lokasi, dan grade jabatan rekomendasi. Presensi harian ada di menu
-            Presensi Tenaga Teknis.
+            Pusat data &amp; penugasan tenaga teknis sesuai Kepsesma 240/2026 (profil, KTP, ijazah, honor, dan penempatan titik lokasi).
+            Untuk pencatatan kehadiran harian &amp; rekap, gunakan menu Presensi.
           </p>
         </div>
         {canWrite && (
@@ -277,6 +353,35 @@ export default function PersonnelMasterPage() {
           />
         </div>
       </div>
+
+      {/* Ringkasan formasi saat filter 1 lokasi aktif */}
+      {selectedLocation && selectedLocFormation && !search && !roleFilter && (
+        <div className="rounded-lg border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs">
+            <MapPin className="h-4 w-4 text-primary shrink-0" />
+            <span className="font-semibold">{selectedLocation.name}</span>
+            <span className="text-muted-foreground">({selectedLocation.capacity} peserta/sesi)</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {[PersonnelRole.KOORDINATOR, PersonnelRole.TENAGA_IT, PersonnelRole.ELEKTRIKAL, PersonnelRole.TENAGA_SARPRAS].map((r) => {
+              const cur = selectedLocFormation.counts[r];
+              const target = selectedLocFormation.req[r];
+              const met = cur >= target;
+              return (
+                <span
+                  key={r}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                    met ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-800 border-amber-200"
+                  }`}
+                >
+                  {met ? <CheckCircle2 className="h-3 w-3" /> : <AlertCircle className="h-3 w-3" />}
+                  {PersonnelRoleLabels[r]}: <strong className="tabular-nums">{cur}/{target}</strong>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Table */}
       <Card>
@@ -389,12 +494,23 @@ export default function PersonnelMasterPage() {
                     <TableCell className="text-right">
                       {canWrite && (
                         <div className="flex justify-end gap-1">
-                          <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => openEdit(p)}>
+                          <Button size="icon" variant="ghost" className="h-8 w-8" title="Edit & atur penugasan" onClick={() => openEdit(p)}>
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
+                          {p.locationId && !scopedLocationId && (
+                            <Button
+                              size="icon" variant="ghost"
+                              className="h-8 w-8 text-amber-600 hover:text-amber-700 hover:bg-amber-50"
+                              title="Lepas penugasan lokasi"
+                              onClick={() => setUnassignTarget(p)}
+                            >
+                              <UserMinus className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                           <Button
                             size="icon" variant="ghost"
                             className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
+                            title="Hapus tenaga teknis"
                             onClick={() => setDeleteTarget(p)}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -626,12 +742,14 @@ export default function PersonnelMasterPage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>Penugasan Titik Lokasi</Label>
-                  <p className="text-xs text-muted-foreground border rounded-md px-3 py-2 bg-muted/30">
-                    {editing?.location
-                      ? `${editing.location.code} · ${editing.location.name}`
-                      : "Belum ditugaskan"}{" "}
-                    — penugasan dilakukan lewat halaman <span className="font-medium">Presensi</span>.
-                  </p>
+                  <SearchableSelect
+                    options={assignLocationOptions}
+                    value={form.locationId}
+                    onValueChange={(v) => setForm((f) => ({ ...f, locationId: v }))}
+                    placeholder="Pilih titik lokasi..."
+                    searchPlaceholder="Cari lokasi..."
+                    disabled={!!scopedLocationId}
+                  />
                 </div>
               </div>
               <div className="space-y-1.5">
@@ -646,6 +764,43 @@ export default function PersonnelMasterPage() {
             <Button size="sm" disabled={!formValid || save.isPending || uploading !== null} onClick={handleSubmit}>
               {save.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               {editing ? "Simpan" : "Tambah"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog Lepas Penugasan */}
+      <Dialog open={!!unassignTarget} onOpenChange={(v) => { if (!v) setUnassignTarget(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base">Lepas Penugasan Lokasi</DialogTitle>
+            <DialogDescription className="text-sm">
+              Lepas <span className="font-semibold">{unassignTarget?.name}</span> dari{" "}
+              <span className="font-semibold">{unassignTarget?.location?.name ?? "lokasi saat ini"}</span>?
+              Data pribadi dan riwayat presensinya tetap tersimpan.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" size="sm" onClick={() => setUnassignTarget(null)}>Batal</Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={save.isPending}
+              onClick={() => {
+                if (!unassignTarget) return;
+                save.mutate(
+                  { id: unassignTarget.id, data: { locationId: null } },
+                  {
+                    onSuccess: () => {
+                      toast.success("Penugasan lokasi dilepas");
+                      setUnassignTarget(null);
+                    },
+                  },
+                );
+              }}
+            >
+              {save.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              Lepas Penugasan
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -671,5 +826,19 @@ export default function PersonnelMasterPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+export default function PersonnelMasterPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex justify-center py-16">
+          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        </div>
+      }
+    >
+      <PersonnelMasterContent />
+    </Suspense>
   );
 }

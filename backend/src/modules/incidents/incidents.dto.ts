@@ -35,4 +35,5 @@ export class TicketQueryDto extends PaginationDto {
   @ApiPropertyOptional({ enum: TicketStatus }) @IsOptional() @IsEnum(TicketStatus) status?: TicketStatus;
   @ApiPropertyOptional({ enum: TicketSeverity }) @IsOptional() @IsEnum(TicketSeverity) severity?: TicketSeverity;
   @ApiPropertyOptional() @IsOptional() @IsString() search?: string;
+  @ApiPropertyOptional({ enum: ['severity', 'latest'] }) @IsOptional() @IsString() sort?: 'severity' | 'latest';
 }

@@ -109,6 +109,35 @@ export function filterNavByRole(role: UserRole | undefined, locationId?: string 
   );
 }
 
+/** Cek apakah role & scope lokasi user boleh mengakses pathname tertentu (selaras 100% dengan sidebar). */
+export function canAccessPath(
+  pathname: string | null,
+  role: UserRole | undefined,
+  locationId?: string | null,
+): boolean {
+  if (!pathname) return true;
+  const clean = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  if (clean === "/" || clean === "/dashboard") return true;
+
+  const isAllowedItem = (item: NavItem) =>
+    (item.roles === null || (!!role && item.roles.includes(role))) &&
+    !(locationId && item.label === "Pengadaan");
+
+  for (const item of ALL_NAV_ITEMS) {
+    if (item.href && (clean === item.href || clean.startsWith(item.href + "/"))) {
+      return isAllowedItem(item);
+    }
+    for (const group of item.children ?? []) {
+      for (const sub of group.items) {
+        if (clean === sub.href || clean.startsWith(sub.href + "/")) {
+          return isAllowedItem(item);
+        }
+      }
+    }
+  }
+  return true;
+}
+
 /** Cari label halaman aktif (termasuk sub-menu) untuk judul header mobile. */
 export function findActiveNavLabel(pathname: string | null, items: NavItem[]): string | undefined {
   for (const item of items) {

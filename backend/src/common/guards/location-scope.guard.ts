@@ -35,14 +35,10 @@ export class LocationScopeGuard implements CanActivate {
     const id = req.params.id;
     if (module === 'stages' && (id || req.params.stageId)) {
       record = await this.prisma.locationStage.findUnique({ where: { id: id ?? req.params.stageId }, select: { locationId: true } });
-    } else if (module === 'installations' && id) {
-      record = await this.prisma.installationProgress.findUnique({ where: { id }, select: { locationId: true } });
     } else if (module === 'incidents' && id) {
       record = await this.prisma.incidentTicket.findUnique({ where: { id }, select: { locationId: true } });
-    } else if (module === 'logistics' && id) {
-      record = path[0] === 'shipments'
-        ? await this.prisma.logisticsShipment.findUnique({ where: { id }, select: { destinationLocationId: true } })
-        : await this.prisma.inventoryChecklist.findUnique({ where: { id }, select: { locationId: true } });
+    } else if (module === 'logistics' && id && path[0] === 'shipments') {
+      record = await this.prisma.logisticsShipment.findUnique({ where: { id }, select: { destinationLocationId: true } });
     } else if (module === 'documents' && id) {
       record = await this.prisma.locationDocument.findUnique({ where: { id }, select: { locationId: true } });
     } else if (module === 'berita-acara' && id) {

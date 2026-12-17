@@ -1,5 +1,5 @@
 import {
-  IsEnum, IsInt, IsNumber, IsOptional, IsString, Min,
+  IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
@@ -28,11 +28,15 @@ export class CreateLocationDto {
 
   @ApiProperty({ example: -6.1751 })
   @IsNumber()
+  @Min(-90)
+  @Max(90)
   @Type(() => Number)
   latitude: number;
 
   @ApiProperty({ example: 106.8272 })
   @IsNumber()
+  @Min(-180)
+  @Max(180)
   @Type(() => Number)
   longitude: number;
 

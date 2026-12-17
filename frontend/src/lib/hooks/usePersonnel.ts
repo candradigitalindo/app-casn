@@ -1,3 +1,4 @@
+import { useAuthStore } from '@/lib/stores/auth';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   personnelApi, CreatePersonnelDto, UpdatePersonnelDto, PersonnelQuery, UpsertAttendanceDto,
@@ -93,9 +94,10 @@ export function useDeletePersonnel(locationId: string) {
 }
 
 export function usePersonnelSummary() {
+  const scopedLocationId = useAuthStore((s) => s.user?.locationId ?? null);
   return useQuery({
-    queryKey: [...personnelKeys.all, 'summary'],
-    queryFn: () => personnelApi.getSummary(),
+    queryKey: [...personnelKeys.all, 'summary', scopedLocationId],
+    queryFn: () => personnelApi.getSummary(scopedLocationId),
     staleTime: 30 * 1000,
   });
 }

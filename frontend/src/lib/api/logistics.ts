@@ -6,8 +6,14 @@ import { ShipmentStatus } from '@/types/enums';
 export interface CreateShipmentDto {
   originWarehouseId: string;
   destinationLocationId: string;
+  trackingNotes?: string;
   manifestItems: Array<{
     itemId: string;
+    locationItemId?: string;
+    itemName?: string;
+    unit?: string;
+    vendorId?: string;
+    vendorName?: string;
     qty: number;
   }>;
 }

@@ -2,8 +2,9 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  BadRequestException,
 } from '@nestjs/common';
-import { LocationStatus, Prisma } from '@prisma/client';
+import { UserRole, LocationStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { EventsGateway } from '../events/events.gateway';
 import { syncInstallationStageFromItems } from '../../common/utils/installation-progress.util';
@@ -48,15 +49,38 @@ export class LocationsService {
   // CRUD
   // ──────────────────────────────────────────────────────────
 
-  async findAll(query: QueryLocationDto) {
-    const { page = 1, limit = 20, province, city, status, search, locationId } = query;
-    const skip = (page - 1) * limit;
+  private canViewProcurement(user?: { role?: UserRole; locationId?: string | null }): boolean {
+    return !user?.locationId && (user?.role === UserRole.SUPER_ADMIN || user?.role === UserRole.LOGISTICS);
+  }
 
-    const where = {
+  private locationSelectFor(user?: { role?: UserRole; locationId?: string | null }) {
+    if (!this.canViewProcurement(user)) return LOCATION_SELECT;
+    return {
+      ...LOCATION_SELECT,
+      projectLocation: {
+        select: {
+          id: true,
+          project: { select: { id: true, code: true, name: true, status: true } },
+        },
+      },
+    };
+  }
+
+  async findAll(
+    query: QueryLocationDto,
+    user?: { role?: UserRole; locationId?: string | null },
+  ) {
+    const { page = 1, limit = 20, province, city, status, search, locationId, source } = query;
+    const skip = (page - 1) * limit;
+    const allowSource = this.canViewProcurement(user);
+
+    const where: Prisma.LocationWhereInput = {
       ...(locationId ? { id: locationId } : {}),
       ...(province ? { province: { contains: province, mode: 'insensitive' as const } } : {}),
       ...(city ? { city: { contains: city, mode: 'insensitive' as const } } : {}),
       ...(status ? { status } : {}),
+      ...(allowSource && source === 'PROJECT' ? { projectLocation: { isNot: null } } : {}),
+      ...(allowSource && source === 'MANUAL' ? { projectLocation: { is: null } } : {}),
       ...(search
         ? {
             OR: [
@@ -72,7 +96,7 @@ export class LocationsService {
     const [data, total, groups] = await Promise.all([
       this.prisma.location.findMany({
         where,
-        select: LOCATION_SELECT,
+        select: this.locationSelectFor(user),
         skip,
         take: limit,
         orderBy: [{ province: 'asc' }, { name: 'asc' }],
@@ -84,27 +108,68 @@ export class LocationsService {
     return { ...paginate(data, total, page, limit), summary: { total: groups.reduce((n, row) => n + row._count, 0), byStatus: Object.fromEntries(groups.map((row) => [row.status, row._count])) } };
   }
 
-  async findOne(id: string) {
+  async findOptions(locationId?: string) {
+    return this.prisma.location.findMany({
+      where: locationId ? { id: locationId } : undefined,
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        province: true,
+        city: true,
+        status: true,
+        capacity: true,
+        startDate: true,
+        endDate: true,
+      },
+      orderBy: [{ province: 'asc' }, { name: 'asc' }],
+    });
+  }
+
+  async findOne(id: string, user?: { role?: UserRole; locationId?: string | null }) {
     const loc = await this.prisma.location.findUnique({
       where: { id },
-      select: LOCATION_SELECT,
+      select: this.locationSelectFor(user),
     });
     if (!loc) throw new NotFoundException('Lokasi tidak ditemukan');
     return loc;
   }
 
+  private parseOptionalDate(value: string | undefined, label: string): Date | null | undefined {
+    if (value === undefined) return undefined;
+    const trimmed = value.trim();
+    if (trimmed === '') return null;
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException(`${label} tidak valid`);
+    }
+    return parsed;
+  }
+
+  private assertDateRange(startDate: Date | null | undefined, endDate: Date | null | undefined) {
+    if (startDate && endDate && endDate.getTime() < startDate.getTime()) {
+      throw new BadRequestException('Tanggal selesai harus sama atau setelah tanggal mulai');
+    }
+  }
+
   async create(dto: CreateLocationDto) {
+    const code = dto.code.trim();
     const existing = await this.prisma.location.findUnique({
-      where: { code: dto.code },
+      where: { code },
     });
     if (existing) throw new ConflictException('Kode lokasi sudah digunakan');
+
+    const startDate = this.parseOptionalDate(dto.startDate, 'Tanggal mulai');
+    const endDate = this.parseOptionalDate(dto.endDate, 'Tanggal selesai');
+    this.assertDateRange(startDate, endDate);
 
     const location = await this.prisma.$transaction(async (tx) => {
       const created = await tx.location.create({
         data: {
           ...dto,
-          startDate: dto.startDate ? new Date(dto.startDate) : undefined,
-          endDate: dto.endDate ? new Date(dto.endDate) : undefined,
+          code,
+          startDate: startDate ?? undefined,
+          endDate: endDate ?? undefined,
         },
         select: LOCATION_SELECT,
       });
@@ -119,14 +184,27 @@ export class LocationsService {
   }
 
   async update(id: string, dto: UpdateLocationDto) {
-    await this.findOne(id);
+    const existing = await this.findOne(id);
+    const nextCode = dto.code !== undefined ? dto.code.trim() : undefined;
+    if (nextCode && nextCode !== existing.code) {
+      const dup = await this.prisma.location.findUnique({ where: { code: nextCode } });
+      if (dup) throw new ConflictException('Kode lokasi sudah digunakan');
+    }
+
+    const startDate = this.parseOptionalDate(dto.startDate, 'Tanggal mulai');
+    const endDate = this.parseOptionalDate(dto.endDate, 'Tanggal selesai');
+    const effectiveStart = startDate === undefined ? existing.startDate : startDate;
+    const effectiveEnd = endDate === undefined ? existing.endDate : endDate;
+    this.assertDateRange(effectiveStart, effectiveEnd);
+
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.location.update({
         where: { id },
         data: {
           ...dto,
-          startDate: dto.startDate ? new Date(dto.startDate) : undefined,
-          endDate: dto.endDate ? new Date(dto.endDate) : undefined,
+          ...(nextCode !== undefined ? { code: nextCode } : {}),
+          ...(startDate !== undefined ? { startDate } : {}),
+          ...(endDate !== undefined ? { endDate } : {}),
         },
       });
       // PATCH umum dan PATCH capacity wajib memakai aturan kuantitas yang sama.
@@ -163,33 +241,188 @@ export class LocationsService {
   // STATS
   // ──────────────────────────────────────────────────────────
 
-  async getStatsSummary(locationId?: string) {
-    const [locations, openTickets, resolvedTickets, itemAgg, inTransit] = await Promise.all([
-      this.prisma.location.groupBy({ by: ['status'], where: locationId ? { id: locationId } : {}, _count: { id: true } }),
-      this.prisma.incidentTicket.count({
-        where: { ...(locationId ? { locationId } : {}), status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'ESCALATED'] } },
+  async getStatsSummary(
+    locationId?: string,
+    user?: { role?: UserRole; locationId?: string | null },
+  ) {
+    const now = new Date();
+    const delayCutoff = new Date(now.getTime() - 86_400_000);
+    const openStatuses = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'ESCALATED'] as const;
+    const role = user?.role;
+    const canViewExpenses =
+      role === UserRole.SUPER_ADMIN ||
+      role === UserRole.LOGISTICS ||
+      role === UserRole.COORDINATOR;
+    const canViewProcurement =
+      !locationId &&
+      !user?.locationId &&
+      (role === UserRole.SUPER_ADMIN || role === UserRole.LOGISTICS);
+
+    const [
+      locations,
+      openTickets,
+      resolvedTickets,
+      overdueTickets,
+      criticalTickets,
+      itemAgg,
+      shipmentsByStatus,
+      pendingBeritaAcara,
+      candidateDelayedLocations,
+      expenseAgg,
+      projectsByStatus,
+      totalVendors,
+    ] = await Promise.all([
+      this.prisma.location.groupBy({
+        by: ['status'],
+        where: locationId ? { id: locationId } : {},
+        _count: { id: true },
       }),
-      this.prisma.incidentTicket.count({ where: { ...(locationId ? { locationId } : {}), status: { in: ['RESOLVED', 'CLOSED'] } } }),
-      this.prisma.locationItem.aggregate({ where: locationId ? { locationId } : {}, _avg: { installationPct: true } }),
-      this.prisma.logisticsShipment.count({ where: { ...(locationId ? { destinationLocationId: locationId } : {}), status: 'IN_TRANSIT' } }),
+      this.prisma.incidentTicket.count({
+        where: { ...(locationId ? { locationId } : {}), status: { in: [...openStatuses] } },
+      }),
+      this.prisma.incidentTicket.count({
+        where: { ...(locationId ? { locationId } : {}), status: { in: ['RESOLVED', 'CLOSED'] } },
+      }),
+      this.prisma.incidentTicket.count({
+        where: {
+          ...(locationId ? { locationId } : {}),
+          status: { in: [...openStatuses] },
+          slaExpiresAt: { lt: now },
+        },
+      }),
+      this.prisma.incidentTicket.count({
+        where: {
+          ...(locationId ? { locationId } : {}),
+          status: { in: [...openStatuses] },
+          severity: 'CRITICAL',
+        },
+      }),
+      this.prisma.locationItem.aggregate({
+        where: locationId ? { locationId } : {},
+        _avg: { installationPct: true },
+      }),
+      this.prisma.logisticsShipment.groupBy({
+        by: ['status'],
+        where: locationId ? { destinationLocationId: locationId } : {},
+        _count: { id: true },
+      }),
+      this.prisma.beritaAcara.count({
+        where: {
+          ...(locationId ? { locationId } : {}),
+          status: 'PENDING_APPROVAL',
+        },
+      }),
+      this.prisma.location.findMany({
+        where: {
+          ...(locationId ? { id: locationId } : {}),
+          status: { notIn: ['READY', 'CLOSED'] },
+          startDate: { lt: delayCutoff },
+        },
+        select: {
+          id: true,
+          locationItems: { select: { installationPct: true } },
+        },
+      }),
+      canViewExpenses
+        ? this.prisma.locationExpense.aggregate({
+            where: locationId ? { locationId } : {},
+            _count: { id: true },
+            _sum: { amount: true },
+          })
+        : Promise.resolve(null),
+      canViewProcurement
+        ? this.prisma.project.groupBy({
+            by: ['status'],
+            _count: { id: true },
+          })
+        : Promise.resolve(null),
+      canViewProcurement ? this.prisma.vendor.count() : Promise.resolve(null),
     ]);
 
-    const byStatus: Record<string, number> = {};
+    const byStatus: Record<string, number> = {
+      PREPARATION: 0,
+      INSTALLATION_IN_PROGRESS: 0,
+      READY: 0,
+      CLOSED: 0,
+    };
     let total = 0;
     for (const g of locations) {
       byStatus[g.status] = g._count.id;
       total += g._count.id;
     }
 
+    const shipMap: Record<string, number> = {};
+    let shipTotal = 0;
+    for (const g of shipmentsByStatus) {
+      shipMap[g.status] = g._count.id;
+      shipTotal += g._count.id;
+    }
+
+    const delayedLocations = candidateDelayedLocations.filter((loc) => {
+      if (loc.locationItems.length === 0) return true;
+      const sum = loc.locationItems.reduce((acc, i) => acc + i.installationPct, 0);
+      return Math.round(sum / loc.locationItems.length) < 20;
+    }).length;
+
     const avgInstallation = Math.round(itemAgg._avg.installationPct ?? 0);
+
+    const expensesSummary = expenseAgg
+      ? {
+          count: expenseAgg._count.id,
+          totalAmount: Number(expenseAgg._sum.amount ?? 0),
+        }
+      : null;
+
+    let procurementSummary: {
+      totalProjects: number;
+      activeProjects: number;
+      draftProjects: number;
+      completedProjects: number;
+      totalVendors: number;
+    } | null = null;
+
+    if (projectsByStatus !== null && totalVendors !== null) {
+      const pMap: Record<string, number> = {};
+      let pTotal = 0;
+      for (const g of projectsByStatus) {
+        pMap[g.status] = g._count.id;
+        pTotal += g._count.id;
+      }
+      procurementSummary = {
+        totalProjects: pTotal,
+        activeProjects:
+          (pMap['PENYUSUNAN_PENAWARAN'] ?? 0) +
+          (pMap['DIAJUKAN'] ?? 0) +
+          (pMap['MENANG'] ?? 0) +
+          (pMap['OPERASIONAL'] ?? 0),
+        draftProjects: pMap['DRAFT'] ?? 0,
+        completedProjects: pMap['SELESAI'] ?? 0,
+        totalVendors,
+      };
+    }
 
     return {
       totalLocations: total,
-      activeLocations: (byStatus['READY'] ?? 0),
+      activeLocations: byStatus['READY'] ?? 0,
+      byStatus,
       openTickets,
       resolvedTickets,
+      overdueTickets,
+      criticalTickets,
       installationProgress: avgInstallation,
-      shipmentInTransit: inTransit,
+      delayedLocations,
+      shipmentInTransit: shipMap['IN_TRANSIT'] ?? 0,
+      shipmentSummary: {
+        total: shipTotal,
+        packing: shipMap['PACKING'] ?? 0,
+        inTransit: shipMap['IN_TRANSIT'] ?? 0,
+        arrived: shipMap['ARRIVED'] ?? 0,
+        received: shipMap['RECEIVED'] ?? 0,
+        returned: shipMap['RETURNED'] ?? 0,
+      },
+      pendingBeritaAcara,
+      expensesSummary,
+      procurementSummary,
     };
   }
 
@@ -409,12 +642,4 @@ export class LocationsService {
     };
   }
 
-  // Installations summary per location
-  async getInstallations(locationId: string) {
-    await this.findOne(locationId);
-    return this.prisma.installationProgress.findMany({
-      where: { locationId },
-      orderBy: { percentage: 'asc' },
-    });
-  }
 }

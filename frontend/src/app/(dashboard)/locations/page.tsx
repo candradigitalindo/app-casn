@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import {
   Search, MapPin, Users, Plus, Pencil, Trash2, Eye, MoreVertical, Loader2, ListChecks,
-  Info, Navigation, Building2, Globe, CalendarDays
+  Info, Navigation, Building2, Globe, CalendarDays, AlertTriangle, ExternalLink, RotateCcw, UserCheck
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -33,6 +33,7 @@ import { locationStatusTextColors } from "@/lib/status-colors";
 import { LocationStatusLabels, LocationStatus, StagePhaseLabels } from "@/types/enums";
 import type { Location } from "@/types/models";
 import { useLocations, useCreateLocation, useUpdateLocation, useDeleteLocation, usePermissions, useStagesSummary, useProvinces, useRegencies } from "@/lib/hooks";
+import { useAuthStore } from "@/lib/stores/auth";
 import { formatDate, formatDateShort, toDateInputValue } from "@/lib/format";
 
 const EMPTY_FORM: Omit<Location, "id" | "createdAt" | "updatedAt"> = {
@@ -44,7 +45,7 @@ const EMPTY_FORM: Omit<Location, "id" | "createdAt" | "updatedAt"> = {
   latitude: 0,
   longitude: 0,
   status: LocationStatus.PREPARATION,
-  capacity: 0,
+  capacity: 100,
   startDate: "",
   endDate: "",
 };
@@ -62,25 +63,32 @@ const CAPACITY_SELECT_OPTIONS: SearchableSelectOption[] = CAPACITY_OPTIONS.map((
 
 export default function LocationsPage() {
   const router = useRouter();
+  const { canUpdateLocation: canWrite, canCreateLocation, canDeleteLocation, canManageProcurement } = usePermissions();
+  const scopedLocationId = useAuthStore((s) => s.user?.locationId ?? null);
+  const showProcurementSource = canManageProcurement && !scopedLocationId;
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<LocationStatus | "ALL">("ALL");
   const [provinceFilter, setProvinceFilter] = useState("ALL");
+  const [sourceFilter, setSourceFilter] = useState<"ALL" | "PROJECT" | "MANUAL">("ALL");
 
   // Dialog states
   const [formOpen, setFormOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deletingLocation, setDeletingLocation] = useState<Location | null>(null);
   const [viewingLocation, setViewingLocation] = useState<Location | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [latInput, setLatInput] = useState("");
+  const [lngInput, setLngInput] = useState("");
 
   const debounced = useDebouncedSearch(search);
-  const [page, setPage] = useListPage(`${debounced}:${statusFilter}:${provinceFilter}`);
-  const { data: response, isLoading } = useLocations({
+  const [page, setPage] = useListPage(`${debounced}:${statusFilter}:${provinceFilter}:${sourceFilter}`);
+  const { data: response, isLoading, isError, refetch } = useLocations({
     page, limit: 20,
     ...(statusFilter !== "ALL" ? { status: statusFilter } : {}),
     ...(provinceFilter !== "ALL" ? { province: provinceFilter } : {}),
+    ...(showProcurementSource && sourceFilter !== "ALL" ? { source: sourceFilter } : {}),
     search: debounced || undefined,
   });
 
@@ -127,7 +135,6 @@ export default function LocationsPage() {
   const createLocation = useCreateLocation();
   const updateLocation = useUpdateLocation();
   const deleteLocation = useDeleteLocation();
-  const { canUpdateLocation: canWrite, canCreateLocation, canDeleteLocation } = usePermissions();
 
   const locations = response?.data ?? [];
   const filtered = locations;
@@ -142,9 +149,19 @@ export default function LocationsPage() {
     [stagesSummaryRes]
   );
 
+  const parsedLat = latInput.trim() === "" ? 0 : Number(latInput);
+  const parsedLng = lngInput.trim() === "" ? 0 : Number(lngInput);
+  const isLatInvalid = latInput.trim() !== "" && (Number.isNaN(parsedLat) || parsedLat < -90 || parsedLat > 90);
+  const isLngInvalid = lngInput.trim() !== "" && (Number.isNaN(parsedLng) || parsedLng < -180 || parsedLng > 180);
+  const isDateRangeInvalid = Boolean(
+    form.startDate && form.endDate && new Date(form.endDate).getTime() < new Date(form.startDate).getTime()
+  );
+
   const openCreate = useCallback(() => {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    setLatInput("");
+    setLngInput("");
     setFormOpen(true);
   }, []);
 
@@ -164,6 +181,8 @@ export default function LocationsPage() {
       startDate: toDateInputValue(loc.startDate),
       endDate: toDateInputValue(loc.endDate),
     });
+    setLatInput(loc.latitude !== undefined && loc.latitude !== null ? String(loc.latitude) : "");
+    setLngInput(loc.longitude !== undefined && loc.longitude !== null ? String(loc.longitude) : "");
     setFormOpen(true);
   }, []);
 
@@ -172,30 +191,53 @@ export default function LocationsPage() {
     setDetailOpen(true);
   }, []);
 
-  const openDelete = useCallback((id: string) => {
-    setDeletingId(id);
+  const openDelete = useCallback((loc: Location) => {
+    setDeletingLocation(loc);
     setDeleteOpen(true);
   }, []);
 
+  const canSubmitForm =
+    Boolean(form.code.trim() && form.name.trim() && form.province && form.city && form.address.trim()) &&
+    !isLatInvalid &&
+    !isLngInvalid &&
+    !isDateRangeInvalid &&
+    !createLocation.isPending &&
+    !updateLocation.isPending;
+
   const handleSave = useCallback(() => {
-    if (!form.code || !form.name || !form.province || !form.city || !form.address) return;
+    if (!canSubmitForm) return;
+    const payload = {
+      ...form,
+      code: form.code.trim(),
+      name: form.name.trim(),
+      address: form.address.trim(),
+      latitude: parsedLat,
+      longitude: parsedLng,
+    };
     if (editingId) {
-      updateLocation.mutate({ id: editingId, data: form }, {
+      updateLocation.mutate({ id: editingId, data: payload }, {
         onSuccess: () => { setFormOpen(false); setEditingId(null); },
       });
     } else {
-      createLocation.mutate(form, {
+      createLocation.mutate(payload, {
         onSuccess: () => { setFormOpen(false); },
       });
     }
-  }, [form, editingId, createLocation, updateLocation]);
+  }, [canSubmitForm, form, parsedLat, parsedLng, editingId, createLocation, updateLocation]);
 
   const handleDelete = useCallback(() => {
-    if (!deletingId) return;
-    deleteLocation.mutate(deletingId, {
-      onSuccess: () => { setDeleteOpen(false); setDeletingId(null); },
+    if (!deletingLocation || deleteLocation.isPending) return;
+    deleteLocation.mutate(deletingLocation.id, {
+      onSuccess: () => { setDeleteOpen(false); setDeletingLocation(null); },
     });
-  }, [deletingId, deleteLocation]);
+  }, [deletingLocation, deleteLocation]);
+
+  const hasActiveFilters = Boolean(search.trim() || statusFilter !== "ALL" || provinceFilter !== "ALL");
+  const resetFilters = () => {
+    setSearch("");
+    setStatusFilter("ALL");
+    setProvinceFilter("ALL");
+  };
 
   const updateForm = (field: string, value: string | number | LocationStatus) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -209,28 +251,62 @@ export default function LocationsPage() {
           <p className="text-muted-foreground text-sm mt-1">Kelola seluruh lokasi pelaksanaan seleksi</p>
         </div>
         {canCreateLocation && (
-          <Button size="sm" onClick={openCreate}>
-            <Plus className="h-4 w-4 mr-2" />
-            Tambah Lokasi
-          </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            {showProcurementSource && (
+              <Link href="/projects">
+                <Button size="sm" variant="outline">
+                  <Building2 className="h-4 w-4 mr-1.5" />
+                  Aktivasi dari Proyek
+                </Button>
+              </Link>
+            )}
+            <Button size="sm" onClick={openCreate}>
+              <Plus className="h-4 w-4 mr-1.5" />
+              Tambah Lokasi Manual
+            </Button>
+          </div>
         )}
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      {/* Error Banner */}
+      {isError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs md:text-sm text-red-800">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+            <span>Gagal memuat daftar titik lokasi. Periksa koneksi lalu coba lagi.</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void refetch()} className="h-7 bg-white border-red-300 text-red-700 hover:bg-red-100 text-xs self-start sm:self-auto">
+            Coba lagi
+          </Button>
+        </div>
+      )}
+
+      {/* Stats (clickable quick status filter) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {[
-          { label: "Total", count: response?.summary?.total ?? 0, color: "text-foreground" },
-          { label: "Siap", count: response?.summary?.byStatus?.[LocationStatus.READY] ?? 0, color: "text-emerald-600" },
-          { label: "Instalasi", count: response?.summary?.byStatus?.[LocationStatus.INSTALLATION_IN_PROGRESS] ?? 0, color: "text-amber-600" },
-          { label: "Persiapan", count: response?.summary?.byStatus?.[LocationStatus.PREPARATION] ?? 0, color: "text-slate-600" },
-        ].map((item) => (
-          <Card key={item.label} className="py-3">
-            <CardContent className="p-0 text-center">
-              <p className={`text-2xl font-bold ${item.color}`}>{item.count}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{item.label}</p>
-            </CardContent>
-          </Card>
-        ))}
+          { label: "Total", filterValue: "ALL" as const, count: response?.summary?.total ?? 0, color: "text-foreground" },
+          { label: "Siap", filterValue: LocationStatus.READY, count: response?.summary?.byStatus?.[LocationStatus.READY] ?? 0, color: "text-emerald-600" },
+          { label: "Instalasi", filterValue: LocationStatus.INSTALLATION_IN_PROGRESS, count: response?.summary?.byStatus?.[LocationStatus.INSTALLATION_IN_PROGRESS] ?? 0, color: "text-amber-600" },
+          { label: "Persiapan", filterValue: LocationStatus.PREPARATION, count: response?.summary?.byStatus?.[LocationStatus.PREPARATION] ?? 0, color: "text-slate-600" },
+          { label: "Ditutup", filterValue: LocationStatus.CLOSED, count: response?.summary?.byStatus?.[LocationStatus.CLOSED] ?? 0, color: "text-slate-400" },
+        ].map((item) => {
+          const isSelected = statusFilter === item.filterValue;
+          return (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => setStatusFilter(item.filterValue)}
+              className="text-left"
+            >
+              <Card className={`py-3 transition-colors hover:border-primary/40 ${isSelected ? "border-primary ring-1 ring-primary/20" : ""}`}>
+                <CardContent className="p-0 text-center">
+                  <p className={`text-2xl font-bold tabular-nums ${item.color}`}>{item.count}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">{item.label}</p>
+                </CardContent>
+              </Card>
+            </button>
+          );
+        })}
       </div>
 
       {/* Search & Filter */}
@@ -246,6 +322,24 @@ export default function LocationsPage() {
           searchPlaceholder="Cari provinsi..."
           className="sm:w-52"
         />
+        {showProcurementSource && (
+          <div className="flex gap-1.5 shrink-0">
+            {([
+              { key: "ALL", label: "Semua Sumber" },
+              { key: "PROJECT", label: "Proyek" },
+              { key: "MANUAL", label: "Manual" },
+            ] as const).map((opt) => (
+              <Button
+                key={opt.key}
+                variant={sourceFilter === opt.key ? "default" : "outline"}
+                size="sm"
+                onClick={() => setSourceFilter(opt.key)}
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </div>
+        )}
         <div className="flex gap-2 overflow-x-auto pb-1">
           <Button variant={statusFilter === "ALL" ? "default" : "outline"} size="sm" onClick={() => setStatusFilter("ALL")}>Semua</Button>
           {Object.entries(LocationStatusLabels).map(([key, label]) => (
@@ -272,11 +366,26 @@ export default function LocationsPage() {
             <CardContent className="p-5">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-xs font-mono text-muted-foreground">{location.code}</span>
                     <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${locationStatusTextColors[location.status]}`}>
                       {LocationStatusLabels[location.status]}
                     </Badge>
+                    {showProcurementSource && (
+                      location.projectLocation?.project ? (
+                        <Link
+                          href={`/projects/detail?id=${location.projectLocation.project.id}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0 text-[10px] font-medium text-blue-700 hover:bg-blue-100 transition-colors"
+                          title={`Aktivasi dari proyek ${location.projectLocation.project.name}`}
+                        >
+                          Proyek {location.projectLocation.project.code}
+                        </Link>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-slate-50 text-slate-600 border-slate-200">
+                          Manual
+                        </Badge>
+                      )
+                    )}
                   </div>
                   <Link href={`/locations/detail?id=${location.id}`}>
                     <h3 className="text-sm font-semibold mt-1.5 truncate hover:text-primary hover:underline">{location.name}</h3>
@@ -284,7 +393,10 @@ export default function LocationsPage() {
                   <p className="text-xs text-muted-foreground mt-0.5 truncate">{location.address}</p>
                 </div>
                 <DropdownMenu>
-                <DropdownMenuTrigger className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity rounded-md hover:bg-accent inline-flex items-center justify-center">
+                <DropdownMenuTrigger
+                  aria-label={`Menu aksi ${location.name}`}
+                  className="h-8 w-8 p-0 opacity-100 sm:opacity-70 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity rounded-md hover:bg-accent inline-flex items-center justify-center shrink-0"
+                >
                   <MoreVertical className="h-4 w-4" />
                 </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-48">
@@ -304,7 +416,7 @@ export default function LocationsPage() {
                     )}
                     {canDeleteLocation && (
                       <DropdownMenuItem
-                        onClick={() => openDelete(location.id)}
+                        onClick={() => openDelete(location)}
                         className="text-red-600 focus:text-red-600 focus:bg-red-50"
                       >
                         <Trash2 className="h-4 w-4 mr-2" />
@@ -347,7 +459,7 @@ export default function LocationsPage() {
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <CalendarDays className="h-3.5 w-3.5" />
                     <span>
-                      {new Date(location.startDate).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}
+                      {new Date(location.startDate).toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" })}
                       {" – "}
                       {formatDateShort(location.endDate)}
                     </span>
@@ -361,17 +473,23 @@ export default function LocationsPage() {
       </div>}
 
       <ListPagination page={page} total={response?.meta?.total} totalPages={response?.meta?.totalPages} onPage={setPage} loading={isLoading} />
-      {!isLoading && filtered.length === 0 && (
-        <div className="text-center py-12">
+      {!isLoading && !isError && filtered.length === 0 && (
+        <div className="text-center py-12 space-y-3">
           <MapPin className="h-12 w-12 text-muted-foreground/50 mx-auto" />
-          <p className="text-muted-foreground mt-3">Tidak ada lokasi yang ditemukan</p>
+          <p className="text-muted-foreground">Tidak ada lokasi yang ditemukan</p>
+          {hasActiveFilters && (
+            <Button variant="outline" size="sm" onClick={resetFilters} className="gap-1.5">
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset Filter
+            </Button>
+          )}
         </div>
       )}
 
       {/* ==================== CREATE / EDIT DIALOG ==================== */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="sm:max-w-5xl p-0 gap-0 border-none shadow-2xl overflow-hidden">
-          <DialogHeader className="p-4 bg-primary/5 border-b flex-row items-center justify-between space-y-0">
+        <DialogContent className="sm:max-w-5xl max-h-[92vh] flex flex-col p-0 gap-0 border-none shadow-2xl overflow-hidden">
+          <DialogHeader className="p-4 bg-primary/5 border-b flex-row items-center justify-between space-y-0 shrink-0">
             <div className="flex items-center gap-3">
               <div className="p-2 bg-primary/10 rounded-lg text-primary">
                 {editingId ? <Pencil className="h-5 w-5" /> : <Plus className="h-5 w-5" />}
@@ -383,9 +501,25 @@ export default function LocationsPage() {
             </div>
           </DialogHeader>
 
-          <div className="grid grid-cols-1 md:grid-cols-12">
+          {!editingId && showProcurementSource && (
+            <div className="px-5 py-2.5 bg-blue-50/80 border-b border-blue-200 flex items-start justify-between gap-3 text-xs text-blue-900 shrink-0">
+              <div className="flex items-start gap-2">
+                <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+                <p>
+                  Lokasi dari proyek lelang sebaiknya diaktifkan lewat{" "}
+                  <Link href="/projects" className="font-semibold underline hover:text-blue-700">
+                    Proyek &amp; Penawaran
+                  </Link>{" "}
+                  agar daftar barang, vendor pemasok, dan perbandingan RAB vs Realisasi terhubung otomatis.
+                  Form ini khusus untuk titik lokasi <strong>manual / non-proyek</strong>.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-12 overflow-y-auto flex-1 min-h-0">
             {/* Column 1: Form Inputs (Left) */}
-            <div className="md:col-span-7 p-6 space-y-6 border-r">
+            <div className="md:col-span-7 p-5 md:p-6 space-y-5 md:border-r">
               <div className="space-y-4">
                 <div className="flex items-center gap-2 text-primary font-bold text-[11px] uppercase tracking-wider">
                   <Building2 className="h-3.5 w-3.5" />
@@ -436,18 +570,40 @@ export default function LocationsPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <Label className="text-[10px] font-bold text-muted-foreground uppercase">Latitude</Label>
+                    <Label className="text-[10px] font-bold text-muted-foreground uppercase">Latitude (-90 s/d 90)</Label>
                     <div className="relative">
                       <Navigation className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-                      <Input type="number" step="any" className="pl-8 h-9 text-sm bg-muted/20" value={form.latitude || ""} onChange={(e) => updateForm("latitude", parseFloat(e.target.value) || 0)} />
+                      <Input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="-6.1751"
+                        className={`pl-8 h-9 text-sm bg-muted/20 ${isLatInvalid ? "border-red-500 focus-visible:ring-red-500" : ""}`}
+                        value={latInput}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(",", ".");
+                          if (/^-?\d*(\.\d*)?$/.test(v)) setLatInput(v);
+                        }}
+                      />
                     </div>
+                    {isLatInvalid && <p className="text-[10px] text-red-500">Latitude harus antara -90 dan 90</p>}
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-[10px] font-bold text-muted-foreground uppercase">Longitude</Label>
+                    <Label className="text-[10px] font-bold text-muted-foreground uppercase">Longitude (-180 s/d 180)</Label>
                     <div className="relative">
                       <Globe className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-                      <Input type="number" step="any" className="pl-8 h-9 text-sm bg-muted/20" value={form.longitude || ""} onChange={(e) => updateForm("longitude", parseFloat(e.target.value) || 0)} />
+                      <Input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="106.8272"
+                        className={`pl-8 h-9 text-sm bg-muted/20 ${isLngInvalid ? "border-red-500 focus-visible:ring-red-500" : ""}`}
+                        value={lngInput}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(",", ".");
+                          if (/^-?\d*(\.\d*)?$/.test(v)) setLngInput(v);
+                        }}
+                      />
                     </div>
+                    {isLngInvalid && <p className="text-[10px] text-red-500">Longitude harus antara -180 dan 180</p>}
                   </div>
                 </div>
               </div>
@@ -530,7 +686,7 @@ export default function LocationsPage() {
               size="sm"
               className="px-6 h-9 text-xs font-bold shadow-lg shadow-primary/20"
               onClick={handleSave}
-              disabled={!form.code || !form.name || !form.province || !form.city || !form.address || createLocation.isPending || updateLocation.isPending}
+              disabled={!canSubmitForm}
             >
               {(createLocation.isPending || updateLocation.isPending) && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
               {editingId ? "Simpan Perubahan" : "Simpan Lokasi Baru"}
@@ -575,7 +731,40 @@ export default function LocationsPage() {
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Koordinat</p>
-                  <p className="text-sm font-medium font-mono">{viewingLocation.latitude}, {viewingLocation.longitude}</p>
+                  {viewingLocation.latitude !== 0 || viewingLocation.longitude !== 0 ? (
+                    <a
+                      href={`https://www.google.com/maps?q=${viewingLocation.latitude},${viewingLocation.longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-medium font-mono text-primary hover:underline inline-flex items-center gap-1"
+                    >
+                      {viewingLocation.latitude}, {viewingLocation.longitude}
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Belum diatur</p>
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Jadwal Seleksi</p>
+                  <p className="text-sm font-medium">
+                    {viewingLocation.startDate || viewingLocation.endDate
+                      ? `${formatDateShort(viewingLocation.startDate)} – ${formatDateShort(viewingLocation.endDate)}`
+                      : "Belum diatur"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Koordinator</p>
+                  <p className="text-sm font-medium flex items-center gap-1">
+                    {viewingLocation.coordinator ? (
+                      <>
+                        <UserCheck className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                        <span className="truncate">{viewingLocation.coordinator.name}</span>
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground font-normal">Belum ditunjuk</span>
+                    )}
+                  </p>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4 pt-2 border-t">
@@ -588,37 +777,52 @@ export default function LocationsPage() {
                   <p className="text-sm font-medium">{formatDate(viewingLocation.updatedAt)}</p>
                 </div>
               </div>
-              {canWrite && (
-                <div className="flex gap-2 pt-2">
+              <div className="flex flex-wrap gap-2 pt-2">
+                <Button variant="default" size="sm" className="flex-1" onClick={() => { setDetailOpen(false); router.push(`/locations/detail?id=${viewingLocation.id}`); }}>
+                  <ListChecks className="h-4 w-4 mr-2" />
+                  Tahapan Pekerjaan
+                </Button>
+                {canWrite && (
                   <Button variant="outline" size="sm" className="flex-1" onClick={() => { setDetailOpen(false); openEdit(viewingLocation); }}>
                     <Pencil className="h-4 w-4 mr-2" />
                     Edit
                   </Button>
-                  {canDeleteLocation && (
-                    <Button variant="outline" size="sm" className="flex-1 text-red-600 hover:text-red-700 hover:bg-red-50" onClick={() => { setDetailOpen(false); openDelete(viewingLocation.id); }}>
-                      <Trash2 className="h-4 w-4 mr-2" />
-                      Hapus
-                    </Button>
-                  )}
-                </div>
-              )}
+                )}
+                {canDeleteLocation && (
+                  <Button variant="outline" size="sm" className="text-red-600 hover:text-red-700 hover:bg-red-50" onClick={() => { setDetailOpen(false); openDelete(viewingLocation); }}>
+                    <Trash2 className="h-4 w-4 mr-2" />
+                    Hapus
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </DialogContent>
       </Dialog>
 
       {/* ==================== DELETE CONFIRMATION DIALOG ==================== */}
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      <Dialog open={deleteOpen} onOpenChange={(open) => { if (!deleteLocation.isPending) setDeleteOpen(open); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Hapus Lokasi</DialogTitle>
             <DialogDescription>
-              Apakah Anda yakin ingin menghapus lokasi ini? Tindakan ini tidak dapat dibatalkan.
+              Apakah Anda yakin ingin menghapus lokasi{" "}
+              {deletingLocation ? (
+                <span className="font-semibold text-foreground">
+                  {deletingLocation.name} ({deletingLocation.code})
+                </span>
+              ) : (
+                "ini"
+              )}
+              ? Tindakan ini tidak dapat dibatalkan.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setDeleteOpen(false)}>Batal</Button>
-            <Button variant="destructive" onClick={handleDelete}>Ya, Hapus</Button>
+            <Button variant="outline" disabled={deleteLocation.isPending} onClick={() => setDeleteOpen(false)}>Batal</Button>
+            <Button variant="destructive" disabled={deleteLocation.isPending} onClick={handleDelete}>
+              {deleteLocation.isPending && <Loader2 className="h-3.5 w-3.5 mr-2 animate-spin" />}
+              Ya, Hapus
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

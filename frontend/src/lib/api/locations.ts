@@ -1,5 +1,5 @@
 import { apiClient } from '../api-client';
-import type { Location, DashboardStats, LocationItem } from '@/types/models';
+import type { Location, LocationOption, DashboardStats, LocationItem } from '@/types/models';
 import { LocationStatus } from '@/types/enums';
 
 // Types
@@ -8,6 +8,7 @@ export interface LocationQuery {
   city?: string;
   status?: LocationStatus;
   search?: string;
+  source?: 'PROJECT' | 'MANUAL';
   page?: number;
   limit?: number;
 }
@@ -18,13 +19,19 @@ export const locationsApi = {
   getLocations: (query: LocationQuery = {}) =>
     query.page ? apiClient.get<Location[]>('/api/v1/locations', { params: query }) : apiClient.getAll<Location>('/api/v1/locations', { ...query }),
 
+  // Lightweight location options for dropdowns & filters (no joins/pagination)
+  getLocationOptions: () =>
+    apiClient.get<LocationOption[]>('/api/v1/locations/options'),
+
   // Get location detail
   getLocation: (id: string) =>
     apiClient.get<Location>(`/api/v1/locations/${id}`),
 
-  // Get national dashboard stats
-  getNationalStats: () =>
-    apiClient.get<DashboardStats>('/api/v1/locations/stats/summary'),
+  // Get dashboard stats (scoped to locationId when provided)
+  getNationalStats: (locationId?: string | null) =>
+    apiClient.get<DashboardStats>('/api/v1/locations/stats/summary', {
+      params: locationId ? { locationId } : undefined,
+    }),
 
   // Create location (admin only)
   createLocation: (data: Partial<Location>) =>

@@ -60,19 +60,19 @@ export function useWebSocket() {
 
       // Ticket created
       socket.on('ticket:created', () => {
-
-        // Invalidate ticket queries
         queryClient.invalidateQueries({ queryKey: ticketKeys.lists() });
         queryClient.invalidateQueries({ queryKey: ticketKeys.stats() });
+        queryClient.invalidateQueries({ queryKey: ticketKeys.overdue() });
+        queryClient.invalidateQueries({ queryKey: locationKeys.stats() });
       });
 
       // Ticket updated
       socket.on('ticket:updated', (message: TicketUpdatedMessage) => {
-
-        // Invalidate ticket queries
         queryClient.invalidateQueries({ queryKey: ticketKeys.detail(message.ticketId) });
         queryClient.invalidateQueries({ queryKey: ticketKeys.lists() });
         queryClient.invalidateQueries({ queryKey: ticketKeys.stats() });
+        queryClient.invalidateQueries({ queryKey: ticketKeys.overdue() });
+        queryClient.invalidateQueries({ queryKey: locationKeys.stats() });
       });
 
       // Installation progress updates (progres per item barang + tahapan)
@@ -86,9 +86,8 @@ export function useWebSocket() {
 
       // Shipment updates
       socket.on('shipment:updated', () => {
-
-        // Invalidate logistics queries
         queryClient.invalidateQueries({ queryKey: ['shipments'] });
+        queryClient.invalidateQueries({ queryKey: locationKeys.stats() });
       });
 
       socket.on('session:revoked', () => useAuthStore.getState().logout());
@@ -96,7 +95,10 @@ export function useWebSocket() {
         apiClient.refreshSession().catch(() => useAuthStore.getState().logout());
       });
       socket.on('notification:updated', () => queryClient.invalidateQueries({ queryKey: ['notifications'] }));
-      socket.on('project:updated', () => queryClient.invalidateQueries({ queryKey: ['projects'] }));
+      socket.on('project:updated', () => {
+        queryClient.invalidateQueries({ queryKey: ['projects'] });
+        queryClient.invalidateQueries({ queryKey: locationKeys.stats() });
+      });
       socketRef.current = socket;
     } catch (error) {
       console.error('Failed to create WebSocket connection:', error);

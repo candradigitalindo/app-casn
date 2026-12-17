@@ -35,8 +35,8 @@ export function usePermissions() {
     canSeedStandardItems: isSuperAdmin || role === UserRole.LOGISTICS,
     // Pengawas lapangan (dan super admin) menyetujui/menolak berita acara
     canApproveBA: role === UserRole.SUPERVISOR || isSuperAdmin,
-    // POST /locations: SUPER_ADMIN, LOGISTICS — DELETE /locations: SUPER_ADMIN
-    canCreateLocation: isSuperAdmin || role === UserRole.LOGISTICS,
+    // POST /locations: SUPER_ADMIN, LOGISTICS (hanya cakupan nasional / tanpa locationId) — DELETE /locations: SUPER_ADMIN
+    canCreateLocation: !user?.locationId && (isSuperAdmin || role === UserRole.LOGISTICS),
     canDeleteLocation: isSuperAdmin,
     // POST & DELETE /logistics/shipments: SUPER_ADMIN, LOGISTICS
     canManageShipments: isSuperAdmin || role === UserRole.LOGISTICS,
